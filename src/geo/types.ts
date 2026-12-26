@@ -37,6 +37,8 @@ export interface ChunkData {
   buildings: Building[]; roads: Road[]; areas: Area[]; decks: Deck[];
   /** Flat [x,z] pairs in decimetres relative to the chunk's north-west corner. */
   treesForest: number[]; treesPlanted: number[]; lamps: number[]; crossings: number[];
+  /** Direction of each lamp arm in degrees, and lamps (own and neighbouring) that light this chunk. */
+  lampDirs: number[]; glow: number[];
 }
 export interface Place { name: string; type: string; x: number; z: number }
 export interface Manifest {

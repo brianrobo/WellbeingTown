@@ -42,9 +42,18 @@ export function paintGround(chunk: ChunkData, size: number, chunkSize: number, h
       if (r.cls === 'steps') line(r, r.w, '#7f786e', [0.12, 0.28], 'butt');
     }
   }
-  for (const r of roads) if (VEHICLE.test(r.cls)) line(r, r.w, r.cls === 'service' || r.cls === 'living_street' ? '#6b6b6c' : '#4b4c4f');
+  for (const r of roads) if (VEHICLE.test(r.cls)) line(r, r.w, r.cls === 'service' || r.cls === 'living_street' ? '#707071' : '#5d5e61');
   // Close up, buildMarkings() supplies crisp lines; only the distant texture carries painted ones.
   if (s >= 1.9 && s < 3) for (const r of roads) if (VEHICLE.test(r.cls)) paintMarkings(g, r);
+  return cv.transferToImageBitmap();
+}
+/** Brightness of street-lamp light on the ground, one channel, same layout as the ground texture. */
+export function paintGlow(chunk: ChunkData, chunkSize: number, size = 256): ImageBitmap {
+  const cv = new OffscreenCanvas(size, size), g = cv.getContext('2d')!, s = size / chunkSize; g.fillStyle = '#000'; g.fillRect(0, 0, size, size); g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < chunk.glow.length; i += 2) {
+    const x = (chunk.glow[i] / 10) * s, y = (chunk.glow[i + 1] / 10) * s, r = 13 * s, f = g.createRadialGradient(x, y, 0, x, y, r);
+    f.addColorStop(0, 'rgb(150,150,150)'); f.addColorStop(0.35, 'rgb(78,78,78)'); f.addColorStop(0.7, 'rgb(18,18,18)'); f.addColorStop(1, 'rgb(0,0,0)'); g.fillStyle = f; g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
   return cv.transferToImageBitmap();
 }
 const rank = (r: Road) => RANK.indexOf(r.cls.replace('_link', ''));

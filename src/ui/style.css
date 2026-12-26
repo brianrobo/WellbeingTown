@@ -18,7 +18,7 @@ button.active, button:active { background: var(--accent); color: #221a08; }
 #menu { z-index: 2; position: fixed; left: calc(12px + env(safe-area-inset-left)); top: calc(66px + env(safe-area-inset-top)); width: 300px; max-height: calc(100dvh - 130px); overflow: auto; background: var(--panel); border-radius: 12px; padding: 14px; display: grid; gap: 12px; font-size: 14px; touch-action: pan-y; }
 #menu label { display: grid; gap: 6px; } #menu output { font-variant-numeric: tabular-nums; }
 #menu input, #menu select { width: 100%; } input[type=range] { accent-color: var(--accent); min-height: 32px; } input[type=search] { user-select: text; -webkit-user-select: text; font-size: 16px; }
-.row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } .row button { padding: 0; } .row.three { grid-template-columns: repeat(3, 1fr); } .row.two { grid-template-columns: 1fr 1fr; }
+.row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; } .row button { padding: 0; } .row.five { grid-template-columns: repeat(5, 1fr); margin-top: 6px; } .row.three { grid-template-columns: repeat(3, 1fr); } .row.two { grid-template-columns: 1fr 1fr; }
 #places, #legend { list-style: none; margin: 0; padding: 0; } #places { max-height: 190px; overflow: auto; }
 #places button { width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; }
 #legend li { display: flex; align-items: center; gap: 8px; padding: 3px 0; } #legend i { width: 14px; height: 14px; border-radius: 3px; flex: none; }

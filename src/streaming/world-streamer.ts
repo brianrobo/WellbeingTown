@@ -7,7 +7,8 @@ import { sampleGrid } from '../terrain/heightfield.ts';
 import { buildBuildings } from '../buildings/generator.ts';
 import type { FacadeMaterials } from '../buildings/facades.ts';
 import type { WorldPhysics } from '../physics/world-physics.ts';
-import { TREES, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, treeMaterial } from '../environment/vegetation.ts';
+import { weatherproof } from '../environment/surface.ts';
+import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, treeMaterial } from '../environment/vegetation.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
 export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number }
@@ -28,8 +29,8 @@ export class WorldStreamer {
   readonly chunks = new Map<string, Chunk>();
   sourceView = false; errors: string[] = [];
   private workers: Worker[]; private pending = new Set<string>(); private inbox: Response[] = []; private standIns = new Map<string, THREE.Group>();
-  private deckMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
-  private markMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
+  private deckMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'land');
+  private markMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }), 'mark');
   private x = 0; private z = 0;
   private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
   constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
@@ -51,7 +52,7 @@ export class WorldStreamer {
     const ctx = cv.getContext('2d')!, tone = ['#7f8c5e', '#8f9a78', '#76924e', '#46592f'];
     for (let i = 0; i < cn * cn; i++) { ctx.fillStyle = tone[+this.world.cover[i]]; ctx.fillRect(i % cn, Math.floor(i / cn), 1, 1); }
     const map = new THREE.CanvasTexture(cv); map.flipY = false; map.colorSpace = THREE.SRGBColorSpace;
-    const land = new THREE.MeshLambertMaterial({ map });
+    const land = weatherproof(new THREE.MeshLambertMaterial({ map }), 'land');
     for (const key of this.world.chunks) {
       const [cx, cz] = key.split('_').map(Number), h: number[] = [];
       for (let j = 0; j <= per; j++) for (let i = 0; i <= per; i++) h.push(base.heights[(cz * per + j) * bn + cx * per + i]);
@@ -108,7 +109,7 @@ export class WorldStreamer {
     c.ground.map?.dispose(); c.ground.map = t; c.ground.needsUpdate = true; c.size = size; const marks = (c as Partial<Chunk>).marks; if (marks) marks.visible = size > this.options.farTexture;
   }
   private install(m: Loaded) {
-    const { data } = m, group = new THREE.Group(), ground = new THREE.MeshLambertMaterial();
+    const { data } = m, group = new THREE.Group(), glow = new THREE.Texture(m.glow), ground = weatherproof(new THREE.MeshLambertMaterial(), 'ground', { value: glow }); glow.flipY = false; glow.generateMipmaps = false; glow.minFilter = THREE.LinearFilter; glow.needsUpdate = true; group.userData.glow = glow;
     const c: Chunk = { key: m.key, cx: data.cx, cz: data.cz, data, heights: m.heights, group, ground, size: m.size, asked: m.size, trees: [], treesNear: false, marks: null, buildings: [] };
     this.setGround(c, m.ground, m.size);
     const land = new THREE.Mesh(toGeometry(m.terrain), ground); land.receiveShadow = true; group.add(land);
@@ -123,7 +124,7 @@ export class WorldStreamer {
       group.add(new THREE.Mesh(toGeometry(m.labels), new THREE.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })));
     }
     const [ox, oz] = this.origin(c), y = this.heightIn(c);
-    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y); if (l) group.add(l); }
+    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
     this.chunks.set(c.key, c);
     this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < 90);
     this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks);
@@ -151,10 +152,11 @@ export class WorldStreamer {
   setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c); }
   setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
   private unload(c: Chunk) {
-    this.scene.remove(c.group);
+    this.scene.remove(c.group); (c.group.userData.glow as THREE.Texture).dispose();
     for (const t of c.trees) (t as THREE.InstancedMesh).dispose();
     c.group.traverse(o => {
       if (o instanceof THREE.InstancedMesh) { o.dispose(); return; }
+      if (o instanceof THREE.Points) { o.geometry.dispose(); return; }
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
         const mat = o.material as THREE.MeshLambertMaterial;

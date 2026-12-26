@@ -24,7 +24,7 @@ export class Avatar {
     const cyl = (r1: number, r2 = r1) => new THREE.CylinderGeometry(r1, r2, 1, 8);
     const jacket = lambert(0x2f5d8a), trousers = lambert(0x3a3d45), skin = lambert(0xd9a884), shoe = lambert(0xe6e3dc), hair = lambert(0x2a211c);
     const add = (n: string, g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(g, m); o.castShadow = true; this.parts[n] = o; this.root.add(o); };
-    add('torso', cyl(0.2, 0.155), jacket); add('hips', new THREE.SphereGeometry(0.165, 10, 8), trousers);
+    add('torso', cyl(0.2, 0.155), jacket); add('hips', new THREE.SphereGeometry(0.148, 12, 10), trousers);
     for (const s of ['L', 'R']) {
       add('thigh' + s, cyl(0.065, 0.09), trousers); add('shin' + s, cyl(0.045, 0.062), trousers); add('foot' + s, new THREE.BoxGeometry(0.095, 0.075, 0.25), shoe);
       add('arm' + s, cyl(0.05, 0.06), jacket); add('fore' + s, cyl(0.04, 0.048), jacket); add('hand' + s, new THREE.SphereGeometry(0.05, 8, 6), skin);

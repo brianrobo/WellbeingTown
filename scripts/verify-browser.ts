@@ -80,7 +80,7 @@ async function exploring() {
   const p = await open('?quality=medium', { viewport: { width: 1200, height: 750 } });
   await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/20-third-person.png` });
   const cam = () => p.evaluate(() => { const c = __world.camera.position, q = __world.player.pos; return Math.hypot(c.x - q.x, c.z - q.z); });
-  const far = await cam(); await p.keyboard.press('v'); await p.waitForTimeout(150); check('V: 3인칭과 1인칭 전환', far > 2 && (await cam()) < 0.05, `${far.toFixed(1)} m → ${(await cam()).toFixed(1)} m`); await p.keyboard.press('v');
+  const far = await cam(); await p.keyboard.press('v'); await p.waitForFunction(() => { const c = __world.camera.position, q = __world.player.pos; return Math.hypot(c.x - q.x, c.z - q.z) < 0.05; }, null, { timeout: 4000 }).catch(() => {}); check('V: 3인칭과 1인칭 전환', far > 2 && (await cam()) < 0.05, `${far.toFixed(1)} m → ${(await cam()).toFixed(1)} m`); await p.keyboard.press('v');
   await p.keyboard.press('b'); const a = await p.evaluate(() => ({ p: __world.player.pos.toArray(), h: __world.player.heading }));
   await p.keyboard.down('w'); await p.waitForTimeout(3500); const v = await p.evaluate(() => __world.player.speed * 3.6); await p.screenshot({ path: `${OUT}/21-bike.png` });
   await p.keyboard.down('d'); await p.waitForTimeout(900); await p.screenshot({ path: `${OUT}/22-bike-turn.png` }); await p.keyboard.up('d'); const b = await p.evaluate(() => ({ p: __world.player.pos.toArray(), h: __world.player.heading }));
@@ -89,6 +89,15 @@ async function exploring() {
   await p.keyboard.press('b'); await p.keyboard.press('n'); await p.waitForFunction(() => (document.getElementById('map-msg') as HTMLElement).hidden, null, { timeout: 8000 }); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/23-full-map.png` });
   await p.mouse.click(800, 300); const go = await p.isVisible('#map-go'); await p.click('#map-go'); await p.waitForTimeout(200); await ready(p); const c = await p.evaluate(() => __world.player.pos.toArray());
   check('전체 지도에서 고른 곳으로 이동', go && Math.hypot(c[0] - b.p[0], c[2] - b.p[2]) > 60 && !(await p.isVisible('#map-view')), `${Math.hypot(c[0] - b.p[0], c[2] - b.p[2]).toFixed(0)} m`);
+}
+
+async function skies() {
+  const p = await open('?quality=high', desktop);
+  const go = async (name: string, w: string, h: number, a: number[] | null) => { await p.evaluate(([w, h, a]: any) => { __world.setWeather(w, true); __world.setHour(h); if (a) __world.look(...a); else { __world.release(); __world.setView('third'); } }, [w, h, a] as any); await p.waitForTimeout(250); await ready(p); await p.waitForTimeout(350); await p.screenshot({ path: `${OUT}/${name}.png` }); };
+  await go('30-clear-street', 'clear', 15.5, null); await go('31-rain-street', 'rain', 17, null); await go('32-snow-street', 'snow', 13, null); await go('33-fog-street', 'fog', 8, null); await go('34-night-street', 'clear', 21.5, null); await go('35-snow-night', 'snow', 21.5, null); await go('36-rain-night', 'rain', 21.5, null);
+  await go('37-snow-aerial', 'snow', 14, [-420, 190, 380, -100, 100, 0]); await go('38-dusk-aerial', 'clear', 19.1, [-420, 170, 380, -100, 100, 0]); await go('39-shops', 'clear', 16, [90, 92, 215, 20, 82, 150]);
+  const lit = await p.evaluate(async () => { __world.setWeather('clear', true); __world.setHour(13); const wait = () => new Promise(r => setTimeout(r, 150)); await wait(); __world.setWeather('snow'); await wait(); const early = __world.weather.now.snow; __world.weather.update(30, 0, 900); return [early, __world.weather.now.snow, __world.weather.now.cloud]; });
+  check('눈이 서서히 쌓임', lit[0] < 0.2 && lit[1] > 0.9, lit.map((v: number) => v.toFixed(2)).join(' → '));
 }
 
 async function phone() {
@@ -121,8 +130,11 @@ async function performance_() {
 const gpu = await (async () => { const p = await browser.newPage(); const g = await p.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2')!, e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; }); await p.close(); return g; })();
 console.log('GPU:', gpu);
 await (await open('?quality=low', desktop)).context().close();
-const settled = await Promise.allSettled([views(), walking(), tablet(), phone(), exploring()]);
-settled.forEach((s, i) => { if (s.status === 'rejected') check(['views', 'walking', 'tablet', 'phone', 'exploring'][i], false, String(s.reason).slice(0, 400)); });
+// --only=views,skies picks groups; --perf-only skips straight to the measurement.
+const groups: Record<string, () => Promise<void>> = { views, walking, tablet, phone, exploring, skies }, only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(',');
+const chosen = process.argv.includes('--perf-only') ? [] : Object.keys(groups).filter(g => !only || only.includes(g));
+const settled = await Promise.allSettled(chosen.map(g => groups[g]()));
+settled.forEach((s, i) => { if (s.status === 'rejected') check(chosen[i], false, String(s.reason).slice(0, 400)); });
 for (const c of browser.contexts()) await c.close();
 if (!process.argv.includes('--no-perf')) await performance_();
 check('콘솔 오류 없음', errors.length === 0, [...new Set(errors)].slice(0, 5).join(' | '));

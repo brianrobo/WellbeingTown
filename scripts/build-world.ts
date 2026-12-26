@@ -292,6 +292,14 @@ for (const e of osm.elements) {
 }
 // Tall unspecified buildings on residential land are apartment blocks.
 for (const d of drafts) if (d.kind === 'other' && d.levels >= 5 && areas.some(a => a.cls === 'residential' && inPolygon(d.cx, d.cz, a.rings))) d.kind = 'apartment';
+// A building with a mapped shop, restaurant or office inside or at its door is commercial.
+const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|restaurant|fast_food|bank|pharmacy|clinic|dentist|bar|pub|ice_cream|fuel)$/.test(t.amenity ?? '');
+for (const e of osm.elements) if (e.type === 'node' && e.tags && trade(e.tags)) {
+  const p = proj.toLocal(e.lat!, e.lon!); let best = 9, hit: Draft | null = null;
+  for (const d of drafts) if (!d.part && Math.hypot(d.cx - p.x, d.cz - p.z) < 90) { let q = inPolygon(p.x, p.z, d.rings) ? 0 : 99; const r = d.rings[0]; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); if (q < best) { best = q; hit = d; } }
+  if (hit && hit.kind !== 'apartment' && hit.kind !== 'civic') hit.kind = 'commercial';
+}
+for (const d of drafts) if (d.kind === 'other' && areas.some(a => a.cls === 'commercial' && inPolygon(d.cx, d.cz, a.rings))) d.kind = 'commercial';
 const order = AREA.map(a => a[0]).concat('plaza');
 areas.sort((a, b) => order.indexOf(a.cls) - order.indexOf(b.cls));
 
@@ -338,7 +346,7 @@ const chunks: ChunkData[] = [];
 for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
   const heights: number[] = [], per = CS / TC;
   for (let j = 0; j <= per; j++) for (let i = 0; i <= per; i++) heights.push(Math.round(ground[(cz * per + j) * TN + cx * per + i] * 100));
-  chunks.push({ cx, cz, heights, buildings: [], roads: [], areas: [], decks: [], treesForest: [], treesPlanted: [], lamps: [], crossings: [] });
+  chunks.push({ cx, cz, heights, buildings: [], roads: [], areas: [], decks: [], treesForest: [], treesPlanted: [], lamps: [], crossings: [], lampDirs: [], glow: [] });
 }
 const at = (x: number, z: number) => chunks[chunkOf(z) * NC + chunkOf(x)];
 /** Adds an item to every chunk its padded bounding box touches (geometry is not clipped). */
@@ -366,6 +374,13 @@ const scatter = (l: number[], key: 'treesForest' | 'treesPlanted' | 'lamps' | 'c
   for (let i = 0; i < l.length; i += 2) { const c = at(l[i], l[i + 1]); c[key].push(Math.round((l[i] + H - c.cx * CS) * 10), Math.round((l[i + 1] + H - c.cz * CS) * 10)); }
 };
 scatter(forest, 'treesForest'); scatter(planted, 'treesPlanted'); scatter(lamps, 'lamps'); scatter(crossings, 'crossings');
+for (let i = 0; i < lamps.length; i += 2) {
+  // Lamp arms reach over the nearest street or path.
+  let best = 25, dir = 0;
+  for (const r of surface) if (r.cls !== 'stream' && r.cls !== 'rail') for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(lamps[i], lamps[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d < best && q.d > 0.05) { best = q.d; dir = (Math.atan2(-(q.z - lamps[i + 1]), q.x - lamps[i]) * 180) / Math.PI; } }
+  at(lamps[i], lamps[i + 1]).lampDirs.push(Math.round(dir));
+  spread([lamps[i], lamps[i + 1]], 14, c => c.glow.push(Math.round((lamps[i] + H - c.cx * CS) * 10), Math.round((lamps[i + 1] + H - c.cz * CS) * 10)));
+}
 
 // ---------------------------------------------------------------- spawn, manifest
 const want = proj.toLocal(region.spawn.lat, region.spawn.lon);

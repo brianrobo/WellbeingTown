@@ -43,10 +43,16 @@ test('sun: noon is south and high in May, night is below the horizon', () => {
   const s = sunPosition(37.3, 127.05, 9, 135, 12.5); near(s.elevation, 71.5, 1.5); assert.ok(s.z > 0);
   assert.ok(sunPosition(37.3, 127.05, 9, 135, 0).elevation < -20); assert.ok(sunPosition(37.3, 127.05, 9, 135, 8).x > 0);
 });
+test('every building triangle is wound towards its normal, including parapets and roof rooms', () => {
+  for (const kind of ['apartment', 'commercial', 'civic', 'house', 'roof'] as const) for (const m of buildBuildings([{ ...house([box(0, 0, 40, 14), box(15, 4, 25, 9)]), id: 'way/1', kind, h: 40, levels: 13 }])) for (let i = 0; i < m.index.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(k => [...m.position.slice(m.index[i + k] * 3, m.index[i + k] * 3 + 3)]), u = b.map((v, k) => v - a[k]), v = c.map((w, k) => w - a[k]), n = m.normal.slice(m.index[i] * 3, m.index[i] * 3 + 3);
+    assert.ok((u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] > 0, `${kind} ${m.facade}`);
+  }
+});
 test('building walls and roofs face outwards', () => {
-  for (const ring of [box(0, 0, 10, 6), [0, 0, 0, 6, 10, 6, 10, 0]]) for (const m of buildBuildings([house([ring])])) for (let i = 0; i < m.index.length; i += 3) {
+  for (const ring of [box(0, 0, 10, 6), [0, 0, 0, 6, 10, 6, 10, 0]]) for (const m of buildBuildings([{ ...house([ring]), h: 6 }])) for (let i = 0; i < m.index.length; i += 3) {
     const [a, b, c] = [0, 1, 2].map(k => [...m.position.slice(m.index[i + k] * 3, m.index[i + k] * 3 + 3)]), u = b.map((v, k) => v - a[k]), v = c.map((w, k) => w - a[k]);
-    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid = [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 - [5, 5, 3][k]);
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid = [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 - [5, 3, 3][k]);
     assert.ok(n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] > 0);
   }
 });

@@ -6,6 +6,8 @@ import { FacadeMaterials } from './buildings/facades.ts';
 import { WorldStreamer, toGeometry, type StreamOptions } from './streaming/world-streamer.ts';
 import { buildFar } from './terrain/terrain-mesh.ts';
 import { Environment } from './environment/environment.ts';
+import { Weather, type WeatherKind } from './environment/weather.ts';
+import { weatherproof } from './environment/surface.ts';
 import { lampHeadMaterial } from './environment/vegetation.ts';
 import { Input } from './player/input.ts';
 import { WorldMap } from './ui/worldmap.ts';
@@ -41,12 +43,12 @@ async function main() {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
   renderer.shadowMap.enabled = true;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(70, 1, 0.25, 16000);
-  const env = new Environment(scene, { ...world.center, utcOffset: world.utcOffset }), facades = new FacadeMaterials();
+  const env = new Environment(scene, { ...world.center, utcOffset: world.utcOffset }), facades = new FacadeMaterials(touch ? 1024 : 2048), weather = new Weather(scene, touch ? 2200 : 7000);
   // No land cover is loaded out here: steep ground is assumed wooded, flat ground open.
   const farArrays = buildFar(world.far.heights, world.far.half, world.far.cell, world.halfExtent), wood = new THREE.Color(0x46592f), plain = new THREE.Color(0x8d9277), c = new THREE.Color();
   farArrays.color = new Float32Array(farArrays.position.length);
   for (let i = 0; i < farArrays.position.length; i += 3) { const k = Math.min(1, Math.max(0, (0.997 - farArrays.normal[i + 1]) / 0.012)); c.copy(plain).lerp(wood, k); farArrays.color.set([c.r, c.g, c.b], i); }
-  const far = new THREE.Mesh(toGeometry(farArrays), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const far = new THREE.Mesh(toGeometry(farArrays), weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'land'));
   scene.add(far);
 
   let quality: Quality = (params.get('quality') as Quality) in QUALITY ? params.get('quality') as Quality : touch ? 'low' : 'high';
@@ -62,13 +64,17 @@ async function main() {
 
   // ---- UI
   const hour = $<HTMLInputElement>('hour');
+  let lit = -1; const applyNight = () => { if (env.night === lit) return; lit = env.night; facades.setNight(lit); lampHeadMaterial.emissiveIntensity = lit * 4; };
   const setHour = (h: number) => {
     hour.value = String(h); const m = Math.round(h * 60) % 1440;
     $('hour-out').textContent = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-    env.setTime(DAY_OF_YEAR, h); facades.setNight(env.night); lampHeadMaterial.emissiveIntensity = env.night * 4;
+    env.setTime(DAY_OF_YEAR, h); applyNight();
   };
   hour.oninput = () => setHour(Number(hour.value)); setHour(Number(params.get('hour') ?? 10));
   for (const b of document.querySelectorAll<HTMLButtonElement>('#presets button')) b.onclick = () => setHour(Number(b.dataset.h));
+  const setWeather = (k: WeatherKind, instant = false) => { weather.set(k, instant); for (const b of document.querySelectorAll<HTMLButtonElement>('#weather button')) b.classList.toggle('active', b.dataset.w === k); };
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#weather button')) b.onclick = () => setWeather(b.dataset.w as WeatherKind);
+  setWeather((params.get('weather') ?? 'clear') as WeatherKind, true);
   const menu = $('menu'), toggleMenu = (open = menu.hidden) => { menu.hidden = !open; $('menu-btn').setAttribute('aria-expanded', String(open)); if (open) document.exitPointerLock?.(); };
   $('menu-btn').onclick = () => toggleMenu();
   scene.add(player.avatar.root);
@@ -106,6 +112,7 @@ async function main() {
   const frame = (now: number) => {
     const dt = Math.min(0.1, (now - last) / 1000); last = now; frames++;
     if (!manual) { player.update(dt, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
+    weather.update(dt, env.night, canvas.height); env.setAir(weather.now.cloud, weather.now.fog); applyNight();
     streamer.update(player.pos.x, player.pos.z); env.update(player.pos, camera); renderer.render(scene, camera);
     if (now - since >= 1000) {
       fps = (frames * 1000) / (now - since); frames = 0; since = now;
@@ -127,7 +134,7 @@ async function main() {
 
   // ---- hooks used by scripts/verify-*.ts
   (window as unknown as Record<string, unknown>).__world = {
-    player, physics, streamer, world, renderer, camera, env, input, bigMap, setHour, setFly, setMode, setView, setQuality,
+    player, physics, streamer, world, renderer, camera, env, input, bigMap, setHour, setFly, setMode, setView, setWeather, weather, setQuality,
     get fps() { return fps; }, get ready() { return !player.waiting && streamer.loading === 0; },
     look(x: number, y: number, z: number, tx: number, ty: number, tz: number) { manual = true; player.pos.x = x; player.pos.z = z; player.pos.y = y; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); },
     release() { manual = false; },

@@ -4,15 +4,17 @@
  */
 import earcut from 'earcut';
 import type { Building, HeightSource } from '../geo/types.ts';
-import { signedArea } from '../geo/polygon.ts';
+import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../geo/polygon.ts';
 
-export const FACADES = ['apartment', 'glass', 'low', 'plain'] as const;
+export const FACADES = ['apartment', 'glass', 'low', 'shop', 'plain'] as const;
 export type Facade = (typeof FACADES)[number];
 export interface BuildingArrays { facade: Facade; position: Float32Array; normal: Float32Array; uv: Float32Array; color: Float32Array; srcColor: Float32Array; index: Uint32Array }
 export interface LabelQuads { position: Float32Array; normal: Float32Array; uv: Float32Array; index: Uint32Array; atlas: ImageBitmap }
 
 /** Facade textures repeat every 8 bays by 8 storeys. */
 export const TILE = 8;
+/** Height of a shop front. */
+const SHOP = 4;
 type RGB = [number, number, number];
 const srgb = (hex: number): RGB => [16, 8, 0].map(s => Math.pow(((hex >> s) & 255) / 255, 2.2)) as RGB;
 export const SOURCE_HEX: Record<HeightSource, number> = { 'osm-height': 0x2fa36b, 'osm-levels': 0x58a7e0, overture: 0x8a6fd1, 'est-neighbour': 0xe8b23a, 'est-default': 0xdd6b4d };
@@ -46,21 +48,50 @@ export function buildBuildings(list: Building[]) {
     const main: Facade = b.kind === 'apartment' ? 'apartment' : b.kind === 'commercial' ? 'glass' : b.kind === 'roof' ? 'plain' : 'low';
     const rings = b.rings.map((r, i) => (signedArea(r) > 0 === (i === 0) ? r : reverse(r)));
     let longest = 0; eachEdge(rings[0], (_a, _b, _c, _d, L) => { longest = Math.max(longest, L); });
+    const high = b.h - b.minH > 7 && !b.part && b.kind !== 'house', deck = high ? top - 0.9 : top, accent = srgb([0xb9a58c, 0x8e9aa3, 0xa8907f, 0x9aa28f][hash(colourKey(b)) >> 3 & 3]);
+    const mixed = (k: number): RGB => [0, 1, 2].map(i => tint[i] * (1 - k) + accent[i] * k) as RGB, low = mixed(0.75), gable = mixed(0.3);
     if (b.kind !== 'roof') for (const r of rings) eachEdge(r, (ax, az, bx, bz, L) => {
       // Gable ends of slab blocks are blank walls in Korean apartment blocks.
       const blank = L < 2.2 || (b.kind === 'apartment' && L < longest * 0.45 && L < 15);
-      const f = blank ? 'plain' : main, bay = f === 'glass' ? 3 : 3.4, bays = Math.max(1, Math.round(L / bay)) / TILE;
-      const v0 = (bottom - b.gMean) / storey / TILE, v1 = (top - b.gMean) / storey / TILE;
-      bufs[f].quad([ax, bottom, az, ax, top, az, bx, top, bz, bx, bottom, bz], [(bz - az) / L, 0, -(bx - ax) / L],
-        f === 'plain' ? [0, 0, 0, 0, 0, 0, 0, 0] : [0, v0, 0, v1, bays, v1, bays, v0], tint, src);
+      const f = blank ? 'plain' : main, bay = f === 'glass' ? 3 : 3.4, bays = Math.max(1, Math.round(L / bay)), nrm: RGB = [(bz - az) / L, 0, -(bx - ax) / L];
+      /** Wall piece between fractions s..t of the edge and heights y0..y1. */
+      const wall = (face: Facade, s: number, t: number, y0: number, y1: number, c: RGB, nb = bays) => {
+        const x0 = ax + (bx - ax) * s, z0 = az + (bz - az) * s, x1 = ax + (bx - ax) * t, z1 = az + (bz - az) * t, v = (y: number) => face === 'shop' ? (y - b.gMean) / SHOP : (y - b.gMean) / storey / TILE;
+        bufs[face].quad([x0, y0, z0, x0, y1, z0, x1, y1, z1, x1, y0, z1], nrm, face === 'plain' ? [0, 0, 0, 0, 0, 0, 0, 0] : [0, v(y0), 0, v(y1), nb / TILE, v(y1), nb / TILE, v(y0)], c, src);
+      };
+      const shop = b.kind === 'commercial' && b.minH === 0 && b.h > 5 && L > 3, stone = b.kind === 'apartment' && b.minH === 0 && b.levels >= 6 ? b.gMean + storey * 2 : bottom, foot = shop ? b.gMean + SHOP : stone, lid = high ? top - 0.9 : top;
+      if (shop) wall('shop', 0, 1, bottom, foot, [0.9, 0.9, 0.9]); else if (stone > bottom) wall(f, 0, 1, bottom, stone, low);
+      if (blank && L > 8 && b.levels >= 6) {
+        // Wide gables carry one column of stairwell windows below the block number.
+        const w = 1.7 / L, y = top - storey * 2.2; wall('plain', 0, 0.5 - w, foot, y, gable); wall('low', 0.5 - w, 0.5 + w, foot, y, gable, 1); wall('plain', 0.5 + w, 1, foot, y, gable); wall('plain', 0, 1, y, lid, gable);
+      } else wall(f, 0, 1, foot, lid, blank && b.kind === 'apartment' ? gable : tint);
+      if (high) {
+        wall('plain', 0, 1, lid, top, mixed(0.5)); const k = [ax - nrm[0] * 0.2, az - nrm[2] * 0.2, bx - nrm[0] * 0.2, bz - nrm[2] * 0.2];
+        bufs.plain.quad([k[2], deck, k[3], k[2], top, k[3], k[0], top, k[1], k[0], deck, k[1]], [-nrm[0], 0, -nrm[2]], [0, 0, 0, 0, 0, 0, 0, 0], roofTint, src); bufs.plain.quad([ax, top, az, k[0], top, k[1], k[2], top, k[3], bx, top, bz], [0, 1, 0], [0, 0, 0, 0, 0, 0, 0, 0], mixed(0.5), src);
+      }
     });
-    roof(bufs.plain, rings, top, roofTint, src);
+    roof(bufs.plain, rings, deck, roofTint, src);
+    if (high && b.id.includes('/')) plant(bufs.plain, b, rings, deck, mixed(0.4), src);
     if (b.kind === 'roof') roof(bufs.plain, rings, top - 0.4, roofTint, src, true);
   }
   return FACADES.filter(f => bufs[f].i.length).map((facade): BuildingArrays => {
     const b = bufs[facade];
     return { facade, position: new Float32Array(b.p), normal: new Float32Array(b.n), uv: new Float32Array(b.u), color: new Float32Array(b.c), srcColor: new Float32Array(b.s), index: new Uint32Array(b.i) };
   });
+}
+/** Lift machine rooms or cooling units: a procedural roofline, not surveyed. */
+function plant(buf: Buf, b: Building, rings: number[][], y: number, c: RGB, s: RGB) {
+  const r = rings[0], q = bounds(r), room = (x: number, z: number) => { let d = Infinity; for (const g of rings) for (let i = 0, j = g.length - 2; i < g.length; j = i, i += 2) d = Math.min(d, closestOnSegment(x, z, g[j], g[j + 1], g[i], g[i + 1]).d); return d; };
+  let ux = 1, uz = 0, best = 0; eachEdge(r, (ax, az, bx, bz, L) => { if (L > best) { best = L; ux = (bx - ax) / L; uz = (bz - az) / L; } });
+  const spots: [number, number, number][] = [], m = centroid(r); let k = hash(b.id);
+  for (let i = 0; i < 40; i++) { k = Math.imul(k ^ (k >>> 13), 1540483477) >>> 0; const x = i ? q.x0 + ((k & 1023) / 1023) * (q.x1 - q.x0) : m.x, z = i ? q.z0 + (((k >>> 10) & 1023) / 1023) * (q.z1 - q.z0) : m.z; if (inPolygon(x, z, rings)) spots.push([x, z, room(x, z)]); }
+  spots.sort((a, e) => e[2] - a[2]); const used: [number, number][] = [];
+  for (const [x, z, d] of spots) {
+    if (used.length >= (b.kind === 'apartment' ? Math.min(3, Math.ceil(best / 28)) : 2) || d < 2) break; if (used.some(([a, e]) => Math.hypot(a - x, e - z) < 14)) continue; used.push([x, z]);
+    const big = b.kind === 'apartment', hw = Math.min(d * 0.7, big ? 3 : 1.8), hd = Math.min(d * 0.7, big ? 2.4 : 1.2), hh = big ? 3.6 : 1.7;
+    const at = (i: number, j: number) => [x + ux * hw * i - uz * hd * j, z + uz * hw * i + ux * hd * j], ring = [...at(-1, -1), ...at(1, -1), ...at(1, 1), ...at(-1, 1)], o = signedArea(ring) > 0 ? ring : reverse(ring);
+    eachEdge(o, (ax, az, bx, bz, L) => buf.quad([ax, y, az, ax, y + hh, az, bx, y + hh, bz, bx, y, bz], [(bz - az) / L, 0, -(bx - ax) / L], [0, 0, 0, 0, 0, 0, 0, 0], c, s)); roof(buf, [o], y + hh, c, s);
+  }
 }
 function reverse(r: number[]) { const o: number[] = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); return o; }
 function eachEdge(r: number[], f: (ax: number, az: number, bx: number, bz: number, L: number) => void) {
@@ -104,7 +135,7 @@ export function buildLabels(list: Building[]): LabelQuads | null {
     for (const [ax, az, bx, bz, L] of pick) {
       const w = Math.min(L * 0.85, number ? (b.h > 20 ? 6.5 : 4) : 13), h = (w * CH) / cw, nx = (bz - az) / L, nz = -(bx - ax) / L;
       const cx = (ax + bx) / 2 + nx * 0.12, cz = (az + bz) / 2 + nz * 0.12, dx = ((bx - ax) / L) * w / 2, dz = ((bz - az) / L) * w / 2;
-      const t = b.gMean + b.h - (b.h > 8 ? 1.2 : 0.4), k = p.length / 3, u1 = cw / W, v0 = y / cv.height, v1 = (y + CH) / cv.height;
+      const t = b.gMean + b.h - (b.h > 8 ? 1.7 : 0.4), k = p.length / 3, u1 = cw / W, v0 = y / cv.height, v1 = (y + CH) / cv.height;
       // Seen from outside, the edge runs right to left.
       p.push(cx - dx, t - h, cz - dz, cx - dx, t, cz - dz, cx + dx, t, cz + dz, cx + dx, t - h, cz + dz);
       u.push(u1, v1, u1, v0, 0, v0, 0, v1);
