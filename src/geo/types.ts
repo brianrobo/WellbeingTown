@@ -1,0 +1,54 @@
+/** On-disk world format, shared by the build scripts and the runtime. */
+
+/** Where a building's height comes from. Only the first two rest on surveyed/mapped data. */
+export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'est-neighbour' | 'est-default';
+export type BuildingKind = 'apartment' | 'house' | 'commercial' | 'civic' | 'roof' | 'other';
+
+export interface Building {
+  id: string;
+  src: 'osm' | 'overture';
+  kind: BuildingKind;
+  name?: string;
+  /** Flat [x,z,...] rings in world metres, not closed; ring 0 is the outline, the rest are holes. */
+  rings: number[][];
+  h: number; minH: number; levels: number; hs: HeightSource;
+  /** Lowest and mean ground height under the outline. */
+  gMin: number; gMean: number;
+  /** Outline replaced by building:part volumes: collides, but is not drawn. */
+  hidden?: boolean;
+  /** building:part volume: drawn, does not collide. */
+  part?: boolean;
+}
+export interface Road {
+  cls: string; name?: string; w: number; wEst: boolean; lanes: number; oneway: boolean;
+  pts: number[]; bridge?: boolean;
+}
+export interface Area { cls: string; rings: number[][] }
+/** Bridge deck piece: [x,y,z,...] centre line. */
+export interface Deck { w: number; cls: string; pts: number[] }
+export interface ChunkData {
+  cx: number; cz: number;
+  /** (n+1)^2 heights in centimetres, row-major, north row first. */
+  heights: number[];
+  buildings: Building[]; roads: Road[]; areas: Area[]; decks: Deck[];
+  /** Flat [x,z] pairs in decimetres relative to the chunk's north-west corner. */
+  treesForest: number[]; treesPlanted: number[]; lamps: number[]; crossings: number[];
+}
+export interface Place { name: string; type: string; x: number; z: number }
+export interface Manifest {
+  id: string; name: string; center: { lat: number; lon: number };
+  utcOffset: number;
+  halfExtent: number; playRadius: number; chunkSize: number; terrainCell: number;
+  far: { half: number; cell: number; heights: number[] };
+  base: { cell: number; heights: number[] };
+  spawn: { x: number; z: number; yaw: number };
+  /** Land cover per 25 m cell: 0 open, 1 built-up, 2 park, 3 wood. */
+  cover: string;
+  /** Numbered buildings for search: [label, x, z]. */
+  numbered: [string, number, number][];
+  chunks: string[]; places: Place[];
+  /** Always-loaded low detail volumes, per chunk key: [groundY, height, kindIndex, x,z,x,z,...]. */
+  skyline: Record<string, number[][]>;
+  sources: { osm: string; dem: string; overture: string | null };
+  stats: Record<string, number>;
+}

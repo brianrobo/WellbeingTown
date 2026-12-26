@@ -1,0 +1,13 @@
+{
+  "id": "gwanggyo-wellbeing",
+  "name": "광교 웰빙타운",
+  "center": { "lat": 37.3065, "lon": 127.047 },
+  "playRadius": 1000,
+  "halfExtent": 1250,
+  "chunkSize": 250,
+  "terrainCell": 5,
+  "farHalfExtent": 9050,
+  "farCell": 100,
+  "utcOffset": 9,
+  "spawn": { "lat": 37.30655, "lon": 127.04555, "headingDeg": 90 }
+}

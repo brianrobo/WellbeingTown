@@ -1,0 +1,39 @@
+/** Off-thread chunk preparation: fetch, mesh building and ground painting. */
+import type { ChunkData } from '../geo/types.ts';
+import { buildTerrain, type MeshArrays } from '../terrain/terrain-mesh.ts';
+import { buildBuildings, buildLabels, type BuildingArrays, type LabelQuads } from '../buildings/generator.ts';
+import { buildDecks } from '../roads/deck-mesh.ts';
+import { paintGround } from '../roads/road-painter.ts';
+
+export type Request =
+  | { type: 'load'; key: string; url: string; chunkSize: number; half: number; cell: number; ground: number }
+  | { type: 'ground'; key: string; ground: number } | { type: 'drop'; key: string };
+export type Response =
+  | { type: 'loaded'; key: string; data: ChunkData; heights: Float32Array; terrain: MeshArrays; buildings: BuildingArrays[]; decks: MeshArrays | null; labels: LabelQuads | null; ground: ImageBitmap; size: number }
+  | { type: 'ground'; key: string; ground: ImageBitmap; size: number } | { type: 'error'; key: string; message: string };
+
+const cache = new Map<string, { data: ChunkData; chunkSize: number; half: number }>();
+const post = (m: Response, transfer: Transferable[] = []) => (self as unknown as Worker).postMessage(m, transfer);
+self.onmessage = async (ev: MessageEvent<Request>) => {
+  const m = ev.data;
+  if (m.type === 'drop') { cache.delete(m.key); return; }
+  if (m.type === 'ground') {
+    const c = cache.get(m.key);
+    if (c) { const b = paintGround(c.data, m.ground, c.chunkSize, c.half); post({ type: 'ground', key: m.key, ground: b, size: m.ground }, [b]); }
+    return;
+  }
+  try {
+    const res = await fetch(m.url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data: ChunkData = await res.json();
+    cache.set(m.key, { data, chunkSize: m.chunkSize, half: m.half });
+    const heights = Float32Array.from(data.heights, v => v / 100), n = Math.round(m.chunkSize / m.cell) + 1;
+    const terrain = buildTerrain(heights, n, m.cell, data.cx * m.chunkSize - m.half, data.cz * m.chunkSize - m.half, 12);
+    const buildings = buildBuildings(data.buildings), labels = buildLabels(data.buildings), decks = buildDecks(data.decks);
+    const ground = paintGround(data, m.ground, m.chunkSize, m.half);
+    const t: Transferable[] = [ground, heights.buffer];
+    for (const a of [terrain, decks, labels, ...buildings]) if (a) for (const v of Object.values(a)) if (ArrayBuffer.isView(v)) t.push(v.buffer as ArrayBuffer);
+    if (labels) t.push(labels.atlas);
+    post({ type: 'loaded', key: m.key, data: { ...data, heights: [], areas: [] }, heights, terrain, buildings, decks, labels, ground, size: m.ground }, t);
+  } catch (e) { post({ type: 'error', key: m.key, message: (e as Error).message }); }
+};

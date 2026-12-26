@@ -1,0 +1,109 @@
+/**
+ * Kinematic collision against the map itself: exact terrain triangles, building
+ * footprints as extruded polygons, and bridge decks. No rigid-body engine is needed
+ * until there are dynamic objects.
+ */
+import type { Building, Deck } from '../geo/types.ts';
+import { bounds, closestOnSegment, inPolygon } from '../geo/polygon.ts';
+import { sampleGrid } from '../terrain/heightfield.ts';
+
+interface Collider { rings: number[][]; x0: number; z0: number; x1: number; z1: number; bottom: number; top: number }
+interface Patch { heights: ArrayLike<number>; n: number; x0: number; z0: number; colliders: Collider[]; decks: Deck[] }
+export interface Body { x: number; y: number; z: number }
+
+export class WorldPhysics {
+  private patches = new Map<string, Patch>();
+  private half: number; private size: number; private cell: number;
+  constructor(half: number, size: number, cell: number) { this.half = half; this.size = size; this.cell = cell; }
+
+  add(key: string, cx: number, cz: number, heights: ArrayLike<number>, buildings: Building[], decks: Deck[]) {
+    const colliders = buildings.filter(b => !b.part && b.kind !== 'roof' && b.minH < 2.2)
+      .map(b => ({ rings: b.rings, ...bounds(b.rings[0]), bottom: b.gMin - 2, top: b.gMean + b.h }));
+    this.patches.set(key, { heights, n: Math.round(this.size / this.cell) + 1, x0: cx * this.size - this.half, z0: cz * this.size - this.half, colliders, decks });
+  }
+  remove(key: string) { this.patches.delete(key); }
+  private key(x: number, z: number) {
+    const m = Math.round((2 * this.half) / this.size) - 1, c = (v: number) => Math.max(0, Math.min(m, Math.floor((v + this.half) / this.size)));
+    return [c(x), c(z)] as const;
+  }
+  ready(x: number, z: number) { const [i, j] = this.key(x, z); return this.patches.has(`${i}_${j}`); }
+  terrain(x: number, z: number): number | null {
+    const [i, j] = this.key(x, z), p = this.patches.get(`${i}_${j}`);
+    return p ? sampleGrid(p.heights, p.n, (x - p.x0) / this.cell, (z - p.z0) / this.cell) : null;
+  }
+  private *near(x: number, z: number) {
+    const [i, j] = this.key(x, z);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const p = this.patches.get(`${i + a}_${j + b}`); if (p) yield p; }
+  }
+  /** Highest surface that feet at height y can stand on (terrain, deck or roof). */
+  floor(x: number, z: number, y: number): number | null {
+    let g = this.terrain(x, z);
+    if (g === null) return null;
+    for (const p of this.near(x, z)) {
+      for (const d of p.decks) for (let k = 0; k + 5 < d.pts.length; k += 3) {
+        const q = closestOnSegment(x, z, d.pts[k], d.pts[k + 2], d.pts[k + 3], d.pts[k + 5]);
+        if (q.d > d.w / 2) continue;
+        const h = d.pts[k + 1] + (d.pts[k + 4] - d.pts[k + 1]) * q.t + 0.1;
+        if (h > g && y >= h - 0.9) g = h;
+      }
+      for (const c of p.colliders) if (c.top > g && y >= c.top - 0.5 && x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && inPolygon(x, z, c.rings)) g = c.top;
+    }
+    return g;
+  }
+  blocked(x: number, z: number, y: number, radius: number) {
+    const b = { x, y, z }; this.resolve(b, radius, 1); return Math.hypot(b.x - x, b.z - z) > 1e-6;
+  }
+  /** Pushes a vertical capsule out of every wall it overlaps. */
+  resolve(b: Body, radius: number, passes = 6) {
+    for (let it = 0; it < passes; it++) {
+      let moved = false;
+      for (const p of this.near(b.x, b.z)) for (const c of p.colliders) {
+        if (b.y >= c.top - 0.5 || b.y + 1.7 < c.bottom || b.x < c.x0 - radius || b.x > c.x1 + radius || b.z < c.z0 - radius || b.z > c.z1 + radius) continue;
+        const inside = inPolygon(b.x, b.z, c.rings);
+        let best = { x: 0, z: 0, t: 0, d: Infinity }, nx = 0, nz = 0;
+        for (const r of c.rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+          const q = closestOnSegment(b.x, b.z, r[j], r[j + 1], r[i], r[i + 1]);
+          if (q.d < best.d) { best = q; nx = r[i + 1] - r[j + 1]; nz = r[j] - r[i]; }
+        }
+        if (!inside && best.d >= radius) continue;
+        let dx = b.x - best.x, dz = b.z - best.z;
+        if (best.d < 1e-6) {
+          // Exactly on the wall: use the edge normal, pointed outwards.
+          const l = Math.hypot(nx, nz) || 1; dx = nx / l; dz = nz / l;
+          if (inPolygon(best.x + dx * 0.01, best.z + dz * 0.01, c.rings)) { dx = -dx; dz = -dz; }
+        } else { const s = (inside ? -1 : 1) / best.d; dx *= s; dz *= s; }
+        b.x = best.x + dx * (radius + 1e-4); b.z = best.z + dz * (radius + 1e-4); moved = true;
+      }
+      if (!moved) return true;
+    }
+    return false;
+  }
+  /** Moves in sub-steps shorter than the radius, so speed can never carry a body through a wall. */
+  move(b: Body, dx: number, dz: number, radius: number) {
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.6))), lim = this.half - 3;
+    for (let i = 0; i < n; i++) {
+      const ox = b.x, oz = b.z;
+      b.x = Math.max(-lim, Math.min(lim, b.x + dx / n)); b.z = Math.max(-lim, Math.min(lim, b.z + dz / n));
+      if (!this.resolve(b, radius) || !this.ready(b.x, b.z)) { b.x = ox; b.z = oz; return; }
+    }
+  }
+  /** Free spot some way off that has a clear view of (x,z), so arrivals see the place, not a wall. */
+  viewSpot(x: number, z: number, radius: number) {
+    for (const r of [38, 50, 28, 20, 65]) for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2 + Math.PI / 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, y = this.terrain(px, pz);
+      if (y === null || this.blocked(px, pz, y, radius + 1.5)) continue;
+      let clear = true;
+      for (let s = 2; s < r * 0.55 && clear; s += 1.5) { const qx = px + ((x - px) * s) / r, qz = pz + ((z - pz) * s) / r, g = this.terrain(qx, qz); clear = g !== null && g < y + 2.5 && !this.blocked(qx, qz, Math.max(g, y), 0.3); }
+      if (clear) return { x: px, z: pz, yaw: Math.atan2(-(x - px), -(z - pz)) };
+    }
+    return null;
+  }
+  /** Nearest wall-free spot, searched outwards in rings. */
+  findFree(x: number, z: number, radius: number) {
+    for (let r = 0; r < 120; r += 1.5) for (let k = 0, m = r ? Math.ceil(r * 3) : 1; k < m; k++) {
+      const a = (k / m) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, y = this.terrain(px, pz);
+      if (y !== null && !this.blocked(px, pz, y, radius + 0.6)) return { x: px, z: pz };
+    }
+    return { x, z };
+  }
+}

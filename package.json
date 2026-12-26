@@ -1,0 +1,36 @@
+{
+  "name": "geo-open-world",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "data:osm": "node scripts/fetch-osm.ts",
+    "data:dem": "node scripts/fetch-dem.ts",
+    "data:overture": "node scripts/fetch-overture.ts",
+    "data:fetch": "node scripts/fetch-all.ts",
+    "data:build": "node scripts/build-world.ts",
+    "test": "node --test tests/*.test.ts",
+    "verify:map": "node scripts/verify-map.ts",
+    "verify:browser": "node scripts/verify-browser.ts"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@duckdb/node-api": "^2.0.1-r.2",
+    "@types/earcut": "^3.0.0",
+    "@types/node": "^26.6.12",
+    "@types/pngjs": "^6.0.5",
+    "@types/three": "^0.188.0",
+    "earcut": "^3.3.0",
+    "geotiff": "^3.0.5",
+    "playwright-core": "^1.66.1",
+    "pngjs": "^7.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

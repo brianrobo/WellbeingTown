@@ -1,0 +1,30 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { makeProjection } from '../../src/geo/projection.ts';
+
+export interface Region {
+  id: string; name: string;
+  center: { lat: number; lon: number };
+  playRadius: number; halfExtent: number; chunkSize: number;
+  terrainCell: number; farHalfExtent: number; farCell: number;
+  utcOffset: number;
+  spawn: { lat: number; lon: number; headingDeg: number };
+}
+
+/** Region id comes from argv (`npm run data:build -- my-region`). */
+export function loadRegion(id = process.argv[2] ?? 'gwanggyo-wellbeing') {
+  const region: Region = JSON.parse(fs.readFileSync(path.join('regions', `${id}.json`), 'utf8'));
+  const rawDir = path.join('data', 'raw', region.id);
+  const outDir = path.join('public', 'world', region.id);
+  fs.mkdirSync(rawDir, { recursive: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const proj = makeProjection(region.center.lat, region.center.lon);
+  /** lat/lon bbox covering a local square of the given half size (metres). */
+  const bbox = (half: number) => {
+    const sw = proj.toLatLon(-half, half), ne = proj.toLatLon(half, -half);
+    return { south: sw.lat, west: sw.lon, north: ne.lat, east: ne.lon };
+  };
+  return { region, rawDir, outDir, proj, bbox };
+}
+
+export const USER_AGENT = 'geo-open-world-poc/0.1';

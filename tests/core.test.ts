@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { makeProjection } from '../src/geo/projection.ts';
+import { sampleGrid } from '../src/terrain/heightfield.ts';
+import { centroid, inPolygon, signedArea } from '../src/geo/polygon.ts';
+import { WorldPhysics } from '../src/physics/world-physics.ts';
+import { sunPosition } from '../src/environment/sun.ts';
+import { buildBuildings } from '../src/buildings/generator.ts';
+import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
+
+const near = (a: number, b: number, e: number) => assert.ok(Math.abs(a - b) <= e, `${a} vs ${b}`);
+const box = (x0: number, z0: number, x1: number, z1: number) => [x0, z0, x1, z0, x1, z1, x0, z1];
+const house = (rings: number[][]): Building => ({ id: 't', src: 'osm', kind: 'other', rings, h: 10, minH: 0, levels: 3, hs: 'osm-height', gMin: 0, gMean: 0 });
+function flat(b: Building[]) { const p = new WorldPhysics(50, 100, 5); p.add('0_0', 0, 0, new Float32Array(441), b, []); return p; }
+
+test('projection round-trips and matches the WGS84 degree length', () => {
+  const p = makeProjection(37.3065, 127.047), q = p.toLocal(37.31, 127.05), r = p.toLatLon(q.x, q.z);
+  near(r.lat, 37.31, 1e-9); near(r.lon, 127.05, 1e-9);
+  near(-p.toLocal(38.3065, 127.047).z, 110985, 30); near(p.toLocal(37.3065, 128.047).x, 88620, 60);
+});
+test('terrain sampling hits grid nodes and stays on the drawn triangles', () => {
+  const h = [0, 1, 2, 5];
+  assert.equal(sampleGrid(h, 2, 1, 1), 5); near(sampleGrid(h, 2, 0.5, 0.5), 1.5, 1e-9);
+});
+test('polygon helpers', () => {
+  const r = box(0, 0, 10, 4); assert.equal(Math.abs(signedArea(r)), 40); assert.deepEqual(centroid(r), { x: 5, z: 2 });
+  assert.equal(inPolygon(5, 2, [r, box(4, 1, 6, 3)]), false);
+});
+test('no wall can be crossed from any direction, even at flying speed', () => {
+  const p = flat([house([box(-10, -5, 10, 5)])]);
+  for (let a = 0; a < 360; a += 7) for (const step of [0.05, 1.5, 40]) {
+    const t = (a * Math.PI) / 180, b = { x: Math.cos(t) * 25, y: 0, z: Math.sin(t) * 25 };
+    for (let i = 0; i < 60 / step; i++) { p.move(b, -Math.cos(t) * step, -Math.sin(t) * step, 0.35); assert.ok(!inPolygon(b.x, b.z, [box(-10, -5, 10, 5)]), `angle ${a} step ${step}`); }
+  }
+});
+test('courtyards are walkable and enclosed', () => {
+  const p = flat([house([box(-10, -10, 10, 10), box(-5, -5, 5, 5)])]), b = { x: 0, y: 0, z: 0 };
+  p.move(b, 3, 0, 0.35); near(b.x, 3, 1e-6); p.move(b, 20, 0, 0.35); near(b.x, 4.65, 0.01);
+});
+test('roofs carry a body that is above them', () => { const p = flat([house([box(-10, -10, 10, 10)])]); near(p.floor(0, 0, 12)!, 10, 1e-6); near(p.floor(0, 0, 0)!, 0, 1e-6); });
+test('sun: noon is south and high in May, night is below the horizon', () => {
+  const s = sunPosition(37.3, 127.05, 9, 135, 12.5); near(s.elevation, 71.5, 1.5); assert.ok(s.z > 0);
+  assert.ok(sunPosition(37.3, 127.05, 9, 135, 0).elevation < -20); assert.ok(sunPosition(37.3, 127.05, 9, 135, 8).x > 0);
+});
+test('building walls and roofs face outwards', () => {
+  for (const ring of [box(0, 0, 10, 6), [0, 0, 0, 6, 10, 6, 10, 0]]) for (const m of buildBuildings([house([ring])])) for (let i = 0; i < m.index.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map(k => [...m.position.slice(m.index[i + k] * 3, m.index[i + k] * 3 + 3)]), u = b.map((v, k) => v - a[k]), v = c.map((w, k) => w - a[k]);
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], mid = [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 - [5, 5, 3][k]);
+    assert.ok(n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] > 0);
+  }
+});
+test('every built world: chunks exist, borders match, spawn is free, height sources are labelled', () => {
+  for (const id of fs.readdirSync('public/world')) {
+    const dir = `public/world/${id}`, m: Manifest = JSON.parse(fs.readFileSync(`${dir}/manifest.json`, 'utf8'));
+    const c = new Map(m.chunks.map(k => [k, JSON.parse(fs.readFileSync(`${dir}/chunks/${k}.json`, 'utf8')) as ChunkData])), n = m.chunkSize / m.terrainCell + 1;
+    const p = new WorldPhysics(m.halfExtent, m.chunkSize, m.terrainCell);
+    for (const [k, d] of c) {
+      assert.equal(d.heights.length, n * n); p.add(k, d.cx, d.cz, d.heights.map(v => v / 100), d.buildings, d.decks);
+      const e = c.get(`${d.cx + 1}_${d.cz}`), s = c.get(`${d.cx}_${d.cz + 1}`);
+      for (let i = 0; i < n; i++) { if (e) assert.equal(d.heights[i * n + n - 1], e.heights[i * n]); if (s) assert.equal(d.heights[(n - 1) * n + i], s.heights[i]); }
+      for (const b of d.buildings) { assert.ok(b.h > 0 && b.h < 400 && b.rings[0].length >= 6, b.id); assert.ok(b.hs); }
+    }
+    const named = [...m.places.map(q => q.name), ...[...c.values()].flatMap(d => [...d.buildings, ...d.roads].map(o => o.name ?? ''))];
+    assert.deepEqual(named.filter(s => /정보원|부대|특공|변전|배수지|정수장|지역난방/.test(s)), [], 'restricted sites must not be published');
+    assert.equal(p.blocked(m.spawn.x, m.spawn.z, p.terrain(m.spawn.x, m.spawn.z)!, 0.35), false);
+  }
+});

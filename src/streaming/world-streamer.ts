@@ -1,0 +1,164 @@
+/** Keeps detailed chunks around the player and low-detail stand-ins everywhere else. */
+import * as THREE from 'three';
+import type { ChunkData, Manifest } from '../geo/types.ts';
+import type { MeshArrays } from '../terrain/terrain-mesh.ts';
+import { buildTerrain } from '../terrain/terrain-mesh.ts';
+import { sampleGrid } from '../terrain/heightfield.ts';
+import { buildBuildings } from '../buildings/generator.ts';
+import type { FacadeMaterials } from '../buildings/facades.ts';
+import type { WorldPhysics } from '../physics/world-physics.ts';
+import { TREES, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, treeMaterial } from '../environment/vegetation.ts';
+import type { Request, Response } from './chunk.worker.ts';
+
+export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number }
+interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; buildings: THREE.Mesh[] }
+type Loaded = Extract<Response, { type: 'loaded' }>;
+
+export function toGeometry(a: MeshArrays | { position: Float32Array; normal: Float32Array; uv?: Float32Array; color?: Float32Array; index: Uint32Array }) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(a.position, 3)); g.setAttribute('normal', new THREE.BufferAttribute(a.normal, 3));
+  if (a.uv) g.setAttribute('uv', new THREE.BufferAttribute(a.uv, 2));
+  if (a.color) g.setAttribute('color', new THREE.BufferAttribute(a.color, 3));
+  g.setIndex(new THREE.BufferAttribute(a.index, 1));
+  g.computeBoundingSphere();
+  return g;
+}
+
+export class WorldStreamer {
+  readonly chunks = new Map<string, Chunk>();
+  sourceView = false; errors: string[] = [];
+  private workers: Worker[]; private pending = new Set<string>(); private inbox: Response[] = []; private standIns = new Map<string, THREE.Group>();
+  private deckMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private x = 0; private z = 0;
+  private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
+  constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
+    this.scene = scene; this.world = world; this.url = url; this.physics = physics; this.facades = facades; this.options = options;
+    this.workers = Array.from({ length: Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2)) }, () => {
+      const w = new Worker(new URL('./chunk.worker.ts', import.meta.url), { type: 'module' });
+      w.onmessage = (e: MessageEvent<Response>) => this.inbox.push(e.data);
+      return w;
+    });
+    this.buildStandIns();
+  }
+  get loading() { return this.pending.size + this.inbox.length; }
+  private worker(key: string) { const [a, b] = key.split('_').map(Number); return this.workers[(a + b * 3) % this.workers.length]; }
+  private send(key: string, m: Request) { this.worker(key).postMessage(m); }
+
+  private buildStandIns() {
+    const { base, halfExtent: H, chunkSize: S, skyline } = this.world, bn = Math.round((2 * H) / base.cell) + 1, per = S / base.cell;
+    const cn = Math.round((2 * H) / 25), cv = document.createElement('canvas'); cv.width = cv.height = cn;
+    const ctx = cv.getContext('2d')!, tone = ['#7f8c5e', '#8f9a78', '#76924e', '#46592f'];
+    for (let i = 0; i < cn * cn; i++) { ctx.fillStyle = tone[+this.world.cover[i]]; ctx.fillRect(i % cn, Math.floor(i / cn), 1, 1); }
+    const map = new THREE.CanvasTexture(cv); map.flipY = false; map.colorSpace = THREE.SRGBColorSpace;
+    const land = new THREE.MeshLambertMaterial({ map });
+    for (const key of this.world.chunks) {
+      const [cx, cz] = key.split('_').map(Number), h: number[] = [];
+      for (let j = 0; j <= per; j++) for (let i = 0; i <= per; i++) h.push(base.heights[(cz * per + j) * bn + cx * per + i]);
+      const g = new THREE.Group(), t = buildTerrain(h, per + 1, base.cell, cx * S - H, cz * S - H, 25);
+      for (let i = 0; i < t.uv!.length; i += 2) { t.uv![i] = ((cx + t.uv![i]) * S) / (2 * H); t.uv![i + 1] = ((cz + t.uv![i + 1]) * S) / (2 * H); }
+      g.add(new THREE.Mesh(toGeometry(t), land));
+      const kinds = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'] as const;
+      const simple = buildBuildings((skyline[key] ?? []).map((a, i) => ({ id: `${key}${i}`, src: 'osm', kind: kinds[a[2]], rings: [a.slice(3)], h: a[1], minH: 0, levels: Math.round(a[1] / 3), hs: 'osm-levels', gMin: a[0] - 4, gMean: a[0] })));
+      for (const b of simple) g.add(new THREE.Mesh(toGeometry(b), this.facades.normal[b.facade]));
+      g.traverse(o => { o.matrixAutoUpdate = false; });
+      this.standIns.set(key, g); this.scene.add(g);
+    }
+  }
+  private distance(cx: number, cz: number) {
+    const { halfExtent: H, chunkSize: S } = this.world, x0 = cx * S - H, z0 = cz * S - H;
+    return Math.hypot(Math.max(x0 - this.x, 0, this.x - x0 - S), Math.max(z0 - this.z, 0, this.z - z0 - S));
+  }
+  update(x: number, z: number) {
+    this.x = x; this.z = z;
+    const o = this.options, want: { key: string; d: number }[] = [];
+    for (const key of this.world.chunks) {
+      const [cx, cz] = key.split('_').map(Number), d = this.distance(cx, cz), c = this.chunks.get(key);
+      if (c) {
+        // Unloading later than loading stops a chunk on the border from flickering.
+        if (d > o.view + 120) { this.unload(c); continue; }
+        const size = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
+        if (size !== c.asked) { c.asked = size; this.send(key, { type: 'ground', key, ground: size }); }
+        const near = d < 90 || (c.treesNear && d < 130);
+        if (near !== c.treesNear) this.plant(c, near);
+      } else if (d <= o.view && !this.pending.has(key)) want.push({ key, d });
+    }
+    want.sort((a, b) => a.d - b.d);
+    for (const { key, d } of want) {
+      if (this.pending.size >= this.workers.length * 2) break;
+      this.pending.add(key);
+      this.send(key, { type: 'load', key, url: `${this.url}/chunks/${key}.json`, chunkSize: this.world.chunkSize, half: this.world.halfExtent, cell: this.world.terrainCell, ground: d < 130 ? o.nearTexture : o.farTexture });
+    }
+    // One GPU upload per frame keeps frame times flat.
+    const m = this.inbox.shift();
+    if (m) this.receive(m);
+  }
+  private receive(m: Response) {
+    if (m.type === 'error') { this.pending.delete(m.key); this.errors.push(`${m.key}: ${m.message}`); console.error('chunk', m.key, m.message); return; }
+    if (m.type === 'ground') {
+      const c = this.chunks.get(m.key);
+      if (!c || c.asked !== m.size) { m.ground.close(); return; }
+      this.setGround(c, m.ground, m.size); return;
+    }
+    this.pending.delete(m.key);
+    this.install(m);
+  }
+  private setGround(c: Pick<Chunk, 'ground' | 'size'>, bmp: ImageBitmap, size: number) {
+    const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; t.onUpdate = () => bmp.close();
+    c.ground.map?.dispose(); c.ground.map = t; c.ground.needsUpdate = true; c.size = size;
+  }
+  private install(m: Loaded) {
+    const { data } = m, group = new THREE.Group(), ground = new THREE.MeshLambertMaterial();
+    const c: Chunk = { key: m.key, cx: data.cx, cz: data.cz, data, heights: m.heights, group, ground, size: m.size, asked: m.size, trees: [], treesNear: false, buildings: [] };
+    this.setGround(c, m.ground, m.size);
+    const land = new THREE.Mesh(toGeometry(m.terrain), ground); land.receiveShadow = true; group.add(land);
+    for (const b of m.buildings) {
+      const g = toGeometry(b); g.userData = { color: g.attributes.color, src: new THREE.BufferAttribute(b.srcColor, 3) };
+      const mesh = new THREE.Mesh(g, this.facades.normal[b.facade]); mesh.userData.facade = b.facade; mesh.castShadow = mesh.receiveShadow = true; c.buildings.push(mesh); group.add(mesh);
+    }
+    if (m.decks) { const d = new THREE.Mesh(toGeometry(m.decks), this.deckMaterial); d.castShadow = d.receiveShadow = true; group.add(d); }
+    if (m.labels) {
+      const t = new THREE.Texture(m.labels.atlas); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
+      group.add(new THREE.Mesh(toGeometry(m.labels), new THREE.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })));
+    }
+    const [ox, oz] = this.origin(c), y = this.heightIn(c);
+    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y); if (l) group.add(l); }
+    this.chunks.set(c.key, c);
+    this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < 90);
+    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks);
+    group.traverse(o => { o.matrixAutoUpdate = false; });
+    this.scene.add(group); this.standIns.get(c.key)!.visible = false;
+  }
+  private origin(c: Chunk): [number, number] { const { chunkSize: S, halfExtent: H } = this.world; return [c.cx * S - H, c.cz * S - H]; }
+  private heightIn(c: Chunk) {
+    const [ox, oz] = this.origin(c), cell = this.world.terrainCell, n = Math.round(this.world.chunkSize / cell) + 1;
+    return (x: number, z: number) => sampleGrid(c.heights, n, (x - ox) / cell, (z - oz) / cell);
+  }
+  private plant(c: Chunk, near: boolean) {
+    for (const t of c.trees) { c.group.remove(t); (t as THREE.InstancedMesh).dispose(); }
+    const [ox, oz] = this.origin(c), y = this.heightIn(c), lod = near ? 'near' : 'far', share = this.options.trees;
+    c.trees = ([
+      [TREES.broad, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0], [TREES.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0],
+      [TREES.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0], [TREES.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0],
+    ] as const).flatMap(([t, xy, scale, pick]) => { const m = instances(t[lod], treeMaterial, xy, ox, oz, y, { share, vary: true, scale, pick }); return m ? [m] : []; });
+    for (const t of c.trees) { t.castShadow = near; t.matrixAutoUpdate = false; c.group.add(t); }
+    c.treesNear = near;
+  }
+  private paintSource(c: Chunk) {
+    for (const m of c.buildings) { const u = m.geometry.userData; m.geometry.setAttribute('color', this.sourceView ? u.src : u.color); m.material = this.sourceView ? this.facades.source : this.facades.normal[m.userData.facade as keyof FacadeMaterials['normal']]; }
+  }
+  setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c); }
+  setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
+  private unload(c: Chunk) {
+    this.scene.remove(c.group);
+    for (const t of c.trees) (t as THREE.InstancedMesh).dispose();
+    c.group.traverse(o => {
+      if (o instanceof THREE.InstancedMesh) { o.dispose(); return; }
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        const mat = o.material as THREE.MeshLambertMaterial;
+        if (mat === c.ground || mat.polygonOffset) { mat.map?.dispose(); mat.dispose(); }
+      }
+    });
+    this.physics.remove(c.key); this.chunks.delete(c.key); this.standIns.get(c.key)!.visible = true; this.send(c.key, { type: 'drop', key: c.key });
+  }
+}

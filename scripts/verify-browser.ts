@@ -1,0 +1,116 @@
+/**
+ * Drives the running dev server in real Chrome. Functional checks run side by side;
+ * the frame-rate measurement runs alone afterwards so that nothing disturbs it.
+ */
+import fs from 'node:fs';
+import { chromium, type Browser, type Page } from 'playwright-core';
+
+const URL_ = process.env.WORLD_URL ?? 'http://localhost:5190/', OUT = 'artifacts';
+fs.mkdirSync(OUT, { recursive: true });
+const browser: Browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+const results: [string, boolean, string][] = [], check = (n: string, ok: boolean, d = '') => { results.push([n, ok, d]); };
+const errors: string[] = [];
+declare const __world: any;
+const ready = (p: Page) => p.waitForFunction(() => (window as any).__world?.ready && (window as any).__world.streamer.chunks.size > 0, null, { timeout: 15_000, polling: 100 }).catch(async () => { throw new Error(`월드가 15초 안에 준비되지 않음: ${await p.locator('#fatal').textContent()} ${[...new Set(errors)].join(' | ').slice(0, 600)}`); });
+async function open(query: string, opt: object) {
+  const ctx = await browser.newContext(opt), p = await ctx.newPage();
+  p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await p.goto(URL_ + query); await ready(p); return p;
+}
+const desktop = { viewport: { width: 1600, height: 900 } };
+
+async function views() {
+  const p = await open('?quality=high', desktop);
+  await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/01-spawn.png` });
+  const shot = async (name: string, a: number[], hour: number) => { await p.evaluate(([a, h]: any) => { __world.setHour(h); __world.look(...a); }, [a, hour] as any); await p.waitForTimeout(300); await ready(p); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/${name}.png` }); };
+  await shot('02-aerial-south', [0, 330, 620, 0, 90, -50], 10);
+  await shot('03-aerial-west', [-650, 260, 250, 50, 90, 0], 15);
+  await shot('04-dusk', [-420, 190, 380, -100, 100, 0], 19.2);
+  await shot('05-night', [-330, 140, 260, -150, 100, 0], 22);
+  await p.evaluate(() => { __world.setHour(10); __world.release(); __world.player.teleport(0, 0); }); await p.waitForTimeout(200); await ready(p); await p.waitForTimeout(500);
+  for (const mask of [true, false]) { const d = await p.evaluate(m => __world.topDown(600, 1800, m), mask); fs.writeFileSync(`${OUT}/top-${mask ? 'mask' : 'colour'}.png`, Buffer.from(d.split(',')[1], 'base64')); }
+  await p.click('#menu-btn'); await p.click('#source'); await p.waitForTimeout(200);
+  await p.evaluate(() => __world.look(-200, 260, 420, 0, 90, 0)); await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/06-height-source.png` });
+}
+
+async function walking() {
+  const p = await open('?quality=low', { viewport: { width: 900, height: 600 } });
+  const before = await p.evaluate(() => __world.player.pos.toArray());
+  await p.keyboard.down('w'); await p.keyboard.down('Shift'); await p.waitForTimeout(3000); await p.keyboard.up('w'); await p.keyboard.up('Shift');
+  const after = await p.evaluate(() => __world.player.pos.toArray());
+  check('W + Shift로 달리기', Math.hypot(after[0] - before[0], after[2] - before[2]) > 8, `${Math.hypot(after[0] - before[0], after[2] - before[2]).toFixed(1)} m`);
+  // Simulated walk of the whole area at fixed steps: independent of frame rate.
+  const r = await p.evaluate(async () => {
+    const W = __world, ph = W.physics; let steps = 0, inside = 0, sunk = 0, roads = 0, blocked = 0, maxGrade = 0;
+    const inRing = (x: number, z: number, r: number[]) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < ((r[j] - r[i]) * (z - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+    const blds = () => [...W.streamer.chunks.values()].flatMap((c: any) => c.data.buildings).filter((b: any) => !b.part && b.kind !== 'roof' && b.minH < 2.2);
+    const all = blds(), b = { x: W.player.pos.x, y: 0, z: W.player.pos.z };
+    for (let k = 0; k < 240; k++) { const a = k * 2.4; for (let i = 0; i < 60; i++) {
+      b.y = ph.floor(b.x, b.z, b.y + 0.5) ?? b.y; ph.move(b, Math.sin(a) * 0.5, Math.cos(a) * 0.5, 0.35); steps++;
+      if (Math.hypot(b.x - W.player.pos.x, b.z - W.player.pos.z) > 300) { b.x = W.player.pos.x; b.z = W.player.pos.z; }
+      if (all.some((q: any) => q.rings.reduce((c: boolean, r: number[]) => c !== inRing(b.x, b.z, r), false))) inside++;
+      if ((ph.floor(b.x, b.z, b.y + 0.5) ?? 0) < ph.terrain(b.x, b.z) - 1e-6) sunk++;
+    } }
+    const seen = new Set<string>(), where: string[] = [];
+    for (const c of W.streamer.chunks.values()) for (const r of c.data.roads) { const id = r.pts.slice(0, 4).join(); if (seen.has(id) || r.bridge || !/^(residential|tertiary|secondary|living_street)$/.test(r.cls) || Math.hypot(r.pts[0], r.pts[1]) > 1000) continue; seen.add(id); roads++;
+      let hit = false; for (let k = 0; k + 3 < r.pts.length; k += 2) { const L = Math.hypot(r.pts[k + 2] - r.pts[k], r.pts[k + 3] - r.pts[k + 1]); for (let s = 0; s < L; s += 2) { const x = r.pts[k] + (r.pts[k + 2] - r.pts[k]) * s / L, z = r.pts[k + 1] + (r.pts[k + 3] - r.pts[k + 1]) * s / L, y = ph.terrain(x, z), y2 = ph.terrain(x + (r.pts[k + 2] - r.pts[k]) * 10 / L, z + (r.pts[k + 3] - r.pts[k + 1]) * 10 / L); if (y === null) continue; if (y2 !== null) maxGrade = Math.max(maxGrade, Math.abs(y2 - y) / 10); } } const w = { x: r.pts[0], y: ph.terrain(r.pts[0], r.pts[1]) ?? 0, z: r.pts[1] }; let loaded = true; for (let k = 2; k < r.pts.length; k += 2) { if (!ph.ready(r.pts[k], r.pts[k + 1])) { loaded = false; break; } for (let i = 0; i < 2000; i++) { const dx = r.pts[k] - w.x, dz = r.pts[k + 1] - w.z, l = Math.hypot(dx, dz); if (l < 1) break; ph.move(w, dx / l * 0.4, dz / l * 0.4, 0.35); w.y = ph.floor(w.x, w.z, w.y + 0.5) ?? w.y; } if (Math.hypot(r.pts[k] - w.x, r.pts[k + 1] - w.z) > 1.5) hit = true; } if (!loaded) { roads--; continue; } if (hit) { blocked++; where.push(`${r.name ?? r.cls}@${r.pts[0].toFixed(0)},${r.pts[1].toFixed(0)}`); } }
+    return { steps, inside, sunk, roads, blocked, maxGrade, where };
+  });
+  check('무작위 보행: 건물 내부 진입 없음', r.inside === 0, `${r.steps}걸음 중 ${r.inside}`); check('무작위 보행: 지형 아래로 빠지지 않음', r.sunk === 0, `${r.sunk}`);
+  check('차도를 따라 끝까지 걸을 수 있음', r.blocked === 0, `${r.roads}개 중 ${r.blocked}개 막힘 ${r.where.join(' ')}`); check('도로 최대 경사 (10 m 구간)', r.maxGrade < 0.25, `${(r.maxGrade * 100).toFixed(0)}%`);
+}
+
+async function tablet() {
+  const p = await open('?touch', { viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  const cdp = await p.context().newCDPSession(p), touch = (type: string, pts: [number, number, number][]) => cdp.send('Input.dispatchTouchEvent', { type: type as any, touchPoints: pts.map(([id, x, y]) => ({ id, x, y })) });
+  const st = () => p.evaluate(() => ({ x: __world.player.pos.x, z: __world.player.pos.z, yaw: __world.player.yaw, fly: __world.player.flying }));
+  const a = await st();
+  await touch('touchStart', [[1, 200, 600]]); await touch('touchMove', [[1, 200, 540]]); await touch('touchStart', [[1, 200, 540], [2, 800, 400]]); await touch('touchMove', [[1, 200, 540], [2, 900, 400]]);
+  await p.waitForTimeout(1500); await p.screenshot({ path: `${OUT}/07-tablet.png` }); await touch('touchEnd', []);
+  const b = await st(); check('터치: 조이스틱 이동과 동시에 시점 회전', Math.hypot(a.x - b.x, a.z - b.z) > 1 && Math.abs(a.yaw - b.yaw) > 0.2, `${Math.hypot(a.x - b.x, a.z - b.z).toFixed(1)} m, ${(b.yaw - a.yaw).toFixed(2)} rad`);
+  await p.waitForTimeout(300); const c = await st(); await p.waitForTimeout(400); const d = await st(); check('터치: 손을 떼면 정지', Math.hypot(c.x - d.x, c.z - d.z) < 0.05);
+  await p.tap('#b-fly'); check('터치: 비행 버튼', (await st()).fly); await p.tap('#b-fly');
+  await p.tap('#menu-btn'); await p.fill('#search', '8703'); await p.tap('#places button'); await p.waitForTimeout(300); await ready(p); await p.waitForTimeout(500);
+  const e = await st(), t = await p.evaluate(() => __world.world.numbered.find((n: any) => n[0] === '8703')); check('장소 검색으로 8703동 앞으로 이동', Math.abs(Math.hypot(e.x - t[1], e.z - t[2]) - 42) < 25, `${Math.hypot(e.x - t[1], e.z - t[2]).toFixed(0)} m 옆`);
+  await p.screenshot({ path: `${OUT}/08-tablet-8703.png` });
+  await p.setViewportSize({ width: 820, height: 1180 }); await p.tap('#menu-btn'); await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/09-tablet-portrait.png` });
+}
+
+async function phone() {
+  const p = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
+  check('폰: 터치 UI와 낮은 품질 자동 선택', await p.evaluate(() => document.body.classList.contains('touch') && (document.getElementById('quality') as HTMLSelectElement).value === 'low'));
+  const layout = () => p.evaluate(() => {
+    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'stick'], bad: string[] = [];
+    ids.forEach((a, i) => { const r = box(a); if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) bad.push(a + ' 화면 밖'); for (const b of ids.slice(i + 1)) { const q = box(b); if (r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom) bad.push(a + '/' + b + ' 겹침'); } });
+    return bad;
+  });
+  let bad = await layout(); check('폰 세로: 버튼이 겹치거나 잘리지 않음', !bad.length, bad.join(', ')); await p.screenshot({ path: `${OUT}/10-phone-portrait.png` });
+  await p.tap('#menu-btn'); await p.waitForTimeout(200); await p.screenshot({ path: `${OUT}/11-phone-menu.png` }); await p.tap('#menu-btn');
+  await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(400);
+  bad = await layout(); check('폰 가로: 버튼이 겹치거나 잘리지 않음', !bad.length, bad.join(', ')); await p.screenshot({ path: `${OUT}/12-phone-landscape.png` });
+}
+
+async function performance_() {
+  for (const [name, q, opt] of [['데스크톱 1080p 높음', '?quality=high', { viewport: { width: 1920, height: 1080 } }], ['낮음 (태블릿 설정, 이 PC에서)', '?quality=low', { viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2 }]] as const) {
+    const p = await open(q, opt); await p.waitForTimeout(1000);
+    const r = await p.evaluate(() => new Promise<any>(done => {
+      const W = __world, t: number[] = [], start = performance.now(); let last = start, seen = new Set<string>(W.streamer.chunks.keys()), waits = 0;
+      W.setFly(true); const p0 = { x: -900, z: 0 }; W.player.teleport(p0.x, p0.z, -Math.PI / 2, false);
+      const tick = (n: number) => { t.push(n - last); const s = (n - last) / 1000; last = n; const pl = W.player; if (!pl.waiting) { pl.pos.x = Math.min(900, pl.pos.x + 60 * s); } if (!W.physics.ready(pl.pos.x, pl.pos.z)) waits++; W.streamer.chunks.forEach((_: any, k: string) => seen.add(k)); if (n - start < 14000) requestAnimationFrame(tick); else { const u = t.slice(30).sort((a, b) => a - b); const sum = u.reduce((a, b) => a + b, 0); done({ fps: 1000 * u.length / sum, p99: u[Math.floor(u.length * 0.99)], max: u[u.length - 1], over50: u.filter(v => v > 50).length, seen: seen.size, live: W.streamer.chunks.size, waits, tris: W.renderer.info.render.triangles, calls: W.renderer.info.render.calls }); } };
+      requestAnimationFrame(tick);
+    }));
+    console.log(`성능 ${name}: 평균 ${r.fps.toFixed(1)} FPS, 99% ${r.p99.toFixed(1)} ms, 최대 ${r.max.toFixed(0)} ms, 50ms 초과 ${r.over50}회, 삼각형 ${(r.tris / 1e6).toFixed(2)}M, 드로우콜 ${r.calls}, 청크 로딩 누적 ${r.seen}/유지 ${r.live}`);
+    check(`스트리밍: ${name}`, r.seen > r.live && r.waits < 60, `미로딩 프레임 ${r.waits}`); await p.context().close();
+  }
+}
+const gpu = await (async () => { const p = await browser.newPage(); const g = await p.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2')!, e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; }); await p.close(); return g; })();
+console.log('GPU:', gpu);
+await (await open('?quality=low', desktop)).context().close();
+const settled = await Promise.allSettled([views(), walking(), tablet(), phone()]);
+settled.forEach((s, i) => { if (s.status === 'rejected') check(['views', 'walking', 'tablet', 'phone'][i], false, String(s.reason).slice(0, 400)); });
+for (const c of browser.contexts()) await c.close();
+if (!process.argv.includes('--no-perf')) await performance_();
+check('콘솔 오류 없음', errors.length === 0, [...new Set(errors)].slice(0, 5).join(' | '));
+await browser.close();
+for (const [n, ok, d] of results) console.log(ok ? 'PASS' : 'FAIL', n, d && `— ${d}`);
+process.exit(results.every(r => r[1]) ? 0 : 1);

@@ -1,0 +1,392 @@
+/** Raw downloads -> streamable world: public/world/<region>/{manifest.json, chunks/*.json}. */
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadRegion } from './lib/region.ts';
+import { lineOf, polygonsOf, type OsmElement } from './lib/osm-geometry.ts';
+import { Mask } from './lib/raster.ts';
+import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
+import { sampleGrid } from '../src/terrain/heightfield.ts';
+import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../src/geo/polygon.ts';
+import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, Place, Road } from '../src/geo/types.ts';
+
+const { region, rawDir, outDir, proj } = loadRegion();
+const read = (f: string) => JSON.parse(fs.readFileSync(path.join(rawDir, f), 'utf8'));
+const osm = read('osm.json') as { elements: OsmElement[]; osm3s: { timestamp_osm_base: string } };
+const demFile = read('dem.json');
+const overture = fs.existsSync(path.join(rawDir, 'overture.json')) ? read('overture.json') : null;
+const H = region.halfExtent, CS = region.chunkSize, NC = Math.round((2 * H) / CS);
+const inside = (x: number, z: number) => Math.abs(x) < H && Math.abs(z) < H;
+const num = (s?: string) => { const v = parseFloat(s ?? ''); return Number.isFinite(v) && v > 0 ? v : undefined; };
+let seed = 20260101;
+const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+
+// ---------------------------------------------------------------- restricted sites
+// The world is published, so sensitive sites are left blank: nothing inside them is exported.
+const restricted = (t: Record<string, string>) => !!t.military || t.landuse === 'military' || t.power === 'plant' || t.power === 'substation'
+  || /^(water_works|storage_tank|reservoir_covered)$/.test(t.man_made ?? '') || t.building === 'storage_tank' || /국가정보원|군부대|특공|변전소|배수지|정수장/.test(t.name ?? '');
+const zone = new Mask(H + 200, 1);
+for (const e of osm.elements) if (e.tags && restricted(e.tags)) for (const rings of polygonsOf(e, proj)) {
+  zone.fill([rings[0]]); zone.stroke([...rings[0], rings[0][0], rings[0][1]], 4);
+}
+let restrictedDropped = 0;
+/** Pieces of a line that lie outside restricted sites. */
+function outside(pts: number[]) {
+  const runs: number[][] = []; let run: number[] = [], hit = false;
+  for (let k = 0; k + 3 < pts.length; k += 2) {
+    const n = Math.max(1, Math.ceil(Math.hypot(pts[k + 2] - pts[k], pts[k + 3] - pts[k + 1]) / 2));
+    for (let i = 0; i <= n; i++) {
+      const x = pts[k] + ((pts[k + 2] - pts[k]) * i) / n, z = pts[k + 1] + ((pts[k + 3] - pts[k + 1]) * i) / n;
+      if (zone.get(x, z)) { hit = true; if (run.length >= 4) runs.push(run); run = []; } else if (!i && run.length) continue; else run.push(x, z);
+    }
+  }
+  if (run.length >= 4) runs.push(run);
+  return hit ? runs : null;
+}
+
+// ---------------------------------------------------------------- buildings
+const kindOf = (t: Record<string, string>): BuildingKind => {
+  const b = t.building ?? t['building:part'] ?? 'yes';
+  // Korean apartment blocks are often mapped as building=yes plus a 3-4 digit block number.
+  if (['yes', 'residential'].includes(b) && /^\d{3,4}(동)?$/.test(t.name ?? '')) return 'apartment';
+  if (b === 'apartments' || b === 'dormitory') return 'apartment';
+  if (['house', 'detached', 'residential', 'terrace', 'semidetached_house'].includes(b)) return 'house';
+  if (['commercial', 'retail', 'office', 'industrial', 'hotel'].includes(b) || t.shop || t.office) return 'commercial';
+  if (['school', 'university', 'public', 'church', 'temple', 'kindergarten', 'government', 'fire_station', 'religious', 'train_station', 'hospital'].includes(b)
+    || /school|university|library|place_of_worship|townhall|police/.test(t.amenity ?? '')) return 'civic';
+  return b === 'roof' ? 'roof' : 'other';
+};
+type Draft = Building & { cx: number; cz: number; area: number };
+const drafts: Draft[] = [];
+function addBuilding(id: string, src: 'osm' | 'overture', kind: BuildingKind, name: string | undefined, rings: number[][],
+  height: number | undefined, levels: number | undefined, minH: number, tagged: HeightSource, part = false) {
+  const c = centroid(rings[0]);
+  if (!inside(c.x, c.z)) return;
+  if (zone.get(c.x, c.z) || rings[0].some((_, i) => i % 2 === 0 && zone.get(rings[0][i], rings[0][i + 1]))) { restrictedDropped++; return; }
+  const hs: HeightSource = height ? tagged : levels ? (src === 'osm' ? 'osm-levels' : 'overture') : 'est-default';
+  drafts.push({ id, src, kind, name, rings, h: height ?? (levels ? levels * 3 + (kind === 'apartment' ? 1.5 : 0.5) : 0),
+    minH, levels: levels ?? 0, hs, gMin: 0, gMean: 0, part: part || undefined, cx: c.x, cz: c.z, area: Math.abs(signedArea(rings[0])) });
+}
+for (const e of osm.elements) {
+  const t = e.tags;
+  if (!t || !(t.building || t['building:part']) || t.building === 'no' || t.location === 'underground') continue;
+  const lv = num(t['building:levels']), h = num(t.height);
+  const minH = num(t.min_height) ?? (num(t['building:min_level']) ?? 0) * 3;
+  polygonsOf(e, proj).forEach((rings, i) =>
+    addBuilding(`${e.type}/${e.id}${i ? `#${i}` : ''}`, 'osm', kindOf(t), t.name, rings, h, lv, minH, 'osm-height', !t.building));
+}
+// An outline whose parts cover most of it is drawn through the parts.
+const parts = drafts.filter(d => d.part);
+for (const d of drafts) if (!d.part) {
+  const cover = parts.filter(p => inPolygon(p.cx, p.cz, d.rings) && p.minH < 3).reduce((s, p) => s + p.area, 0);
+  if (cover > d.area * 0.6) d.hidden = true;
+}
+// Overture only fills gaps: a footprint is added when it does not touch an OSM building.
+const footprint = new Mask(H + 60, 1);
+for (const d of drafts) footprint.fill(d.rings);
+const overtureLicences: Record<string, number> = {};
+const carriageway = new Mask(H + 60, 1);
+for (const e of osm.elements) if (e.type === 'way' && e.tags?.highway && !e.tags.tunnel && !/^(footway|path|cycleway|steps|track|service|pedestrian)$/.test(e.tags.highway)) carriageway.stroke(lineOf(e.geometry, proj), 4);
+let overtureOnRoad = 0;
+for (const o of overture?.buildings ?? []) {
+  if (o.datasets[0] === 'OpenStreetMap') continue;
+  for (const poly of o.geom.type === 'Polygon' ? [o.geom.coordinates] : o.geom.coordinates) {
+    const rings = poly.map((r: number[][]) => r.slice(0, -1).flatMap(([lon, lat]) => { const p = proj.toLocal(lat, lon); return [p.x, p.z]; }));
+    const area = Math.abs(signedArea(rings[0]));
+    if (area < 20) continue;
+    const b = bounds(rings[0]); let hit = 0;
+    for (let x = b.x0; x <= b.x1 && !hit; x++) for (let z = b.z0; z <= b.z1; z++) if (footprint.get(x, z) && inPolygon(x, z, rings)) { hit = 1; break; }
+    if (hit) continue;
+    // Machine-detected footprints that sit on a surveyed street are detection errors.
+    for (let x = b.x0; x <= b.x1 && !hit; x++) for (let z = b.z0; z <= b.z1; z++) if (carriageway.get(x, z) && inPolygon(x, z, rings)) { hit = 1; break; }
+    if (hit) { overtureOnRoad++; continue; }
+    overtureLicences[o.datasets[0]] = (overtureLicences[o.datasets[0]] ?? 0) + 1;
+    addBuilding(`overture/${o.id}`, 'overture', kindOf({ building: o.class ?? 'yes' }), o.name ?? undefined, rings, o.height ?? undefined, o.num_floors ?? undefined, 0, 'overture');
+    footprint.fill(rings);
+  }
+}
+// Missing heights: storeys of nearby apartments first, then a default per type and size.
+const known = drafts.filter(d => d.kind === 'apartment' && d.hs === 'osm-height' || d.hs === 'osm-levels');
+for (const d of drafts) if (d.hs === 'est-default') {
+  if (d.kind === 'apartment') {
+    const near = known.filter(k => k.kind === 'apartment' && k.levels && Math.hypot(k.cx - d.cx, k.cz - d.cz) < 150).map(k => k.levels).sort((a, b) => a - b);
+    if (near.length) { d.levels = near[near.length >> 1]; d.hs = 'est-neighbour'; }
+    else d.levels = 5;
+  } else d.levels = d.kind === 'house' ? 2 : d.kind === 'roof' ? 1 : d.kind === 'civic' ? (d.area > 500 ? 4 : 2) : d.kind === 'commercial' ? (d.area > 600 ? 4 : 3) : d.area > 400 ? 3 : d.area > 90 ? 2 : 1;
+  d.h = d.levels * 3.2 + 0.5;
+} else if (!d.levels) d.levels = Math.max(1, Math.round((d.h - d.minH) / 3));
+
+// ---------------------------------------------------------------- roads
+const WIDTH: Record<string, number> = { motorway: 3, motorway_link: 1, trunk: 3, trunk_link: 1, primary: 3, primary_link: 1, secondary: 3, secondary_link: 1, tertiary: 2, tertiary_link: 1, residential: 2, unclassified: 2, living_street: 1.6, service: 1.4 };
+const PATHS: Record<string, number> = { footway: 2, path: 1.6, cycleway: 2.6, pedestrian: 5, steps: 2.2, track: 2.6, bridleway: 2 };
+interface RawRoad extends Road { layer: number; tunnel: boolean; nodes: number[]; id: number }
+const raw: RawRoad[] = [];
+const areas: Area[] = [];
+for (const e of osm.elements) {
+  const t = e.tags;
+  if (e.type !== 'way' || !t || !(t.highway || t.railway === 'rail')) continue;
+  const cls = t.highway ?? 'rail', pts = lineOf(e.geometry, proj);
+  if (pts.length < 4 || ['construction', 'proposed', 'platform', 'corridor', 'elevator'].includes(cls)) continue;
+  if (t.area === 'yes') { polygonsOf(e, proj).forEach(rings => areas.push({ cls: 'plaza', rings })); continue; }
+  const oneway = t.oneway === 'yes' || cls === 'motorway' || cls.endsWith('_link');
+  const tagLanes = num(t.lanes), tagW = num(t.width);
+  // Two-way roads need the default for both directions.
+  const lanes = tagLanes ?? (WIDTH[cls] ? Math.max(1, Math.round(WIDTH[cls] * (oneway || WIDTH[cls] <= 2 ? 1 : 1.35))) : 0);
+  const w = tagW ?? (cls === 'rail' ? 3 : PATHS[cls] ?? (tagLanes ? tagLanes * 3.25 + 0.8 : (WIDTH[cls] ?? 1.5) * (oneway || (WIDTH[cls] ?? 0) <= 2 ? 1 : 1.35) * 3.25 + 0.5));
+  const bridge = !!t.bridge && t.bridge !== 'no', tunnel = (!!t.tunnel && t.tunnel !== 'no') || t.covered === 'yes' && (num(t.layer) ?? 0) < 0;
+  const road = { cls, name: t.name, w, wEst: !tagW, lanes, oneway, bridge, tunnel, layer: parseInt(t.layer ?? (bridge ? '1' : tunnel ? '-1' : '0')) || 0, id: e.id };
+  // Public through roads stay even where a site boundary is drawn across them.
+  const cut = /^(motorway|trunk|primary|secondary|tertiary|rail)/.test(cls) ? null : outside(pts);
+  if (cut) for (const p of cut) raw.push({ ...road, pts: p, nodes: [] }); else raw.push({ ...road, pts, nodes: e.nodes ?? [] });
+}
+const surface = raw.filter(r => !r.tunnel);
+const vehicular = (r: Road) => r.cls in WIDTH || r.cls === 'rail';
+
+// ---------------------------------------------------------------- terrain
+const demAt = demSampler(demFile.tiles, proj);
+const M = H + 200, bMask = new Mask(M, 5);
+for (const d of drafts) { bMask.fill(d.rings); bMask.stroke([...d.rings[0], d.rings[0][0], d.rings[0][1]], d.h > 15 ? 40 : 16); }
+const bare = bareGround(demAt, bMask, M, 10);
+const bareAt = (x: number, z: number) => {
+  const gx = Math.max(0, Math.min(bare.n - 1.001, (x + M) / 10)), gz = Math.max(0, Math.min(bare.n - 1.001, (z + M) / 10));
+  const i = Math.floor(gx), j = Math.floor(gz), u = gx - i, v = gz - j, k = j * bare.n + i;
+  return (bare.h[k] * (1 - u) + bare.h[k + 1] * u) * (1 - v) + (bare.h[k + bare.n] * (1 - u) + bare.h[k + bare.n + 1] * u) * v;
+};
+const TC = region.terrainCell, TN = Math.round((2 * H) / TC) + 1, ground = new Float64Array(TN * TN);
+for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) ground[j * TN + i] = bareAt(i * TC - H, j * TC - H);
+const groundAt = (x: number, z: number) => sampleGrid(ground, TN, (x + H) / TC, (z + H) / TC);
+
+// Bridge chains: consecutive bridge ways share one straight grade between their two ends.
+const bridges = surface.filter(r => r.bridge);
+const used = new Set<RawRoad>();
+interface Chain { pts: number[]; w: number; cls: string; layer: number; ys: number[]; nodes: Set<number> }
+const chains: Chain[] = [];
+for (const b of bridges) {
+  if (used.has(b)) continue;
+  used.add(b);
+  let pts = b.pts.slice(); const nodes = b.nodes.slice(), all = new Set(b.nodes);
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const o of bridges) {
+      if (used.has(o) || o.cls !== b.cls || o.layer !== b.layer) continue;
+      if (o.nodes[0] === nodes.at(-1)) { pts = pts.concat(o.pts.slice(2)); nodes.push(...o.nodes.slice(1)); }
+      else if (o.nodes.at(-1) === nodes[0]) { pts = o.pts.slice(0, -2).concat(pts); nodes.unshift(...o.nodes.slice(0, -1)); }
+      else continue;
+      o.nodes.forEach(n => all.add(n)); used.add(o); grown = true;
+    }
+  }
+  const dense: number[] = [];
+  for (let k = 0; k + 3 < pts.length; k += 2) {
+    const L = Math.hypot(pts[k + 2] - pts[k], pts[k + 3] - pts[k + 1]), s = Math.max(1, Math.ceil(L / 6));
+    for (let q = 0; q < s; q++) dense.push(pts[k] + ((pts[k + 2] - pts[k]) * q) / s, pts[k + 1] + ((pts[k + 3] - pts[k + 1]) * q) / s);
+  }
+  dense.push(pts.at(-2)!, pts.at(-1)!);
+  if (!inside(dense[0], dense[1]) || !inside(dense.at(-2)!, dense.at(-1)!)) continue;
+  chains.push({ pts: dense, w: b.w, cls: b.cls, layer: b.layer, ys: [], nodes: all });
+}
+const CLEAR = 5.2, cuts: Cut[] = [];
+let humps = 0;
+for (const c of chains) {
+  const n = c.pts.length / 2, s = [0];
+  for (let i = 1; i < n; i++) s.push(s[i - 1] + Math.hypot(c.pts[2 * i] - c.pts[2 * i - 2], c.pts[2 * i + 1] - c.pts[2 * i - 1]));
+  const L = s[n - 1], y0 = groundAt(c.pts[0], c.pts[1]), y1 = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]);
+  c.ys = s.map((d, i) => Math.max(y0 + ((y1 - y0) * d) / L, groundAt(c.pts[2 * i], c.pts[2 * i + 1])));
+  let raise = 0;
+  for (const r of surface) {
+    if (r.layer >= c.layer || r.nodes.some(q => c.nodes.has(q))) continue;
+    for (let i = 0; i + 1 < n; i++) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+      const ax = c.pts[2 * i], az = c.pts[2 * i + 1], bx = c.pts[2 * i + 2], bz = c.pts[2 * i + 3];
+      const px = r.pts[k], pz = r.pts[k + 1], qx = r.pts[k + 2], qz = r.pts[k + 3];
+      const D = (bx - ax) * (qz - pz) - (bz - az) * (qx - px);
+      if (Math.abs(D) < 1e-9) continue;
+      const t = ((px - ax) * (qz - pz) - (pz - az) * (qx - px)) / D, u = ((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / D;
+      if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+      const need = (vehicular(r) ? CLEAR : 3) - (c.ys[i] - groundAt(x, z));
+      if (need < 0.3) continue;
+      // Road bridges: the lower road is sunk. Foot/cycle bridges: the deck is arched instead.
+      if (c.cls in PATHS) raise = Math.max(raise, need); else cuts.push({ pts: r.pts, w: r.w, x, z, depth: Math.min(6, need),
+        keep: surface.filter(o => o !== r && !o.bridge && vehicular(o) && !(vehicular(r) && (o.name && o.name === r.name || o.nodes.some(q => r.nodes.includes(q))))) });
+    }
+  }
+  if (raise) { humps++; c.ys = c.ys.map((y, i) => y + raise * Math.min(1, Math.sin((Math.PI * s[i]) / L) * 1.25)); }
+}
+applyCuts(ground, TN, TC, H, cuts);
+const roadMask = new Mask(H + 10, 2.5);
+for (const r of surface) if (r.cls in WIDTH && r.cls !== 'service' && !r.bridge) roadMask.stroke(r.pts, r.w + 4);
+gradeRoads(ground, TN, TC, H, roadMask);
+// Grading may shift the abutments slightly: tilt each deck to meet them again.
+for (const c of chains) {
+  const n = c.ys.length, a = groundAt(c.pts[0], c.pts[1]) - c.ys[0], b = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]) - c.ys[n - 1], lim = (v: number) => Math.max(-1.5, Math.min(1.5, v));
+  c.ys = c.ys.map((y, i) => y + lim(a) + ((lim(b) - lim(a)) * i) / (n - 1));
+}
+
+// Open streams are painted like roads; mapped streams carry no width.
+for (const e of osm.elements) if (e.type === 'way' && e.tags?.waterway && /^(stream|river|canal)$/.test(e.tags.waterway) && !e.tags.tunnel)
+  surface.push({ cls: 'stream', name: e.tags.name, w: num(e.tags.width) ?? (e.tags.waterway === 'river' ? 10 : 3), wEst: !num(e.tags.width), lanes: 0, oneway: true, pts: lineOf(e.geometry, proj), layer: 0, tunnel: false, nodes: [], id: e.id });
+
+// The outer 100 m eases into the coarse far terrain so that the border has no step.
+const FC = region.farCell, FH = region.farHalfExtent, FN = Math.round((2 * FH) / FC) + 1, far: number[] = [];
+for (let j = 0; j < FN; j++) for (let i = 0; i < FN; i++) {
+  const x = i * FC - FH, z = j * FC - FH;
+  if (Math.abs(x) <= H && Math.abs(z) <= H) { far.push(bareAt(x, z)); continue; }
+  let s = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) s += demAt(x + a * 30, z + b * 30);
+  far.push(s / 9);
+}
+for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) {
+  const x = i * TC - H, z = j * TC - H, e = H - Math.max(Math.abs(x), Math.abs(z));
+  if (e >= 100) continue;
+  const f = sampleGrid(far, FN, (x + FH) / FC, (z + FH) / FC), t = e / 100, k = t * t * (3 - 2 * t);
+  ground[j * TN + i] = f + (ground[j * TN + i] - f) * k;
+}
+for (const d of drafts) {
+  let lo = Infinity, sum = 0, n = 0; const r = d.rings[0];
+  for (let i = 0; i < r.length; i += 2) { const g = groundAt(r[i], r[i + 1]); lo = Math.min(lo, g); sum += g; n++; }
+  d.gMin = lo; d.gMean = sum / n;
+}
+// Parts of one building stand on the outline's ground, not each on their own.
+for (const p of parts) { const o = drafts.find(d => !d.part && inPolygon(p.cx, p.cz, d.rings)); if (o) { p.gMin = o.gMin; p.gMean = o.gMean; } }
+
+// ---------------------------------------------------------------- land cover, scatter
+const AREA: [string, (t: Record<string, string>) => boolean][] = [
+  ['wood', t => t.natural === 'wood' || t.landuse === 'forest'], ['water', t => t.natural === 'water' || t.waterway === 'riverbank'],
+  ['farmland', t => t.landuse === 'farmland' || t.landuse === 'orchard'], ['grass', t => ['grass', 'cemetery', 'village_green', 'recreation_ground'].includes(t.landuse) || ['heath', 'grassland', 'scrub'].includes(t.natural)],
+  ['residential', t => t.landuse === 'residential'], ['commercial', t => ['commercial', 'retail', 'industrial', 'railway', 'construction'].includes(t.landuse)],
+  ['campus', t => /^(school|university|kindergarten|college)$/.test(t.amenity ?? '')], ['park', t => t.leisure === 'park' || t.leisure === 'garden'],
+  ['parking', t => t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey'], ['playground', t => t.leisure === 'playground'], ['pitch', t => t.leisure === 'pitch']];
+const places: Place[] = [], lamps: number[] = [], crossings: number[] = [], treeNodes: number[] = [];
+for (const e of osm.elements) {
+  const t = e.tags;
+  if (!t) continue;
+  if (e.type === 'node') {
+    const p = proj.toLocal(e.lat!, e.lon!);
+    if (!inside(p.x, p.z) || zone.get(p.x, p.z)) continue;
+    if (t.highway === 'street_lamp') lamps.push(p.x, p.z);
+    if (t.highway === 'crossing') crossings.push(p.x, p.z);
+    if (t.natural === 'tree') treeNodes.push(p.x, p.z);
+    const type = t.amenity ?? t.shop ?? t.railway ?? t.tourism ?? t.leisure ?? t.natural ?? (t.highway === 'bus_stop' ? 'bus_stop' : undefined);
+    if (t.name && type) places.push({ name: t.name, type, ...p });
+    continue;
+  }
+  if (restricted(t)) continue;
+  const polys = (t.building || t.highway ? [] : polygonsOf(e, proj)).filter(r => { const c = centroid(r[0]); return t.natural || t.landuse === 'forest' || !zone.get(c.x, c.z); });
+  for (const [cls, test] of AREA) if (test(t)) { polys.forEach(rings => areas.push({ cls, rings })); break; }
+  if (t.name && !/^\d+(동)?$/.test(t.name) && (t.building || t.landuse || t.leisure || t.amenity)) {
+    const o = polygonsOf(e, proj)[0]; if (!o) continue;
+    const c = centroid(o[0]);
+    if (inside(c.x, c.z) && !zone.get(c.x, c.z)) places.push({ name: t.name, type: t.amenity ?? t.leisure ?? t.landuse ?? 'building', ...c });
+  }
+}
+// Tall unspecified buildings on residential land are apartment blocks.
+for (const d of drafts) if (d.kind === 'other' && d.levels >= 5 && areas.some(a => a.cls === 'residential' && inPolygon(d.cx, d.cz, a.rings))) d.kind = 'apartment';
+const order = AREA.map(a => a[0]).concat('plaza');
+areas.sort((a, b) => order.indexOf(a.cls) - order.indexOf(b.cls));
+
+const blocked = new Mask(H, 1);
+for (const d of drafts) { blocked.fill(d.rings); blocked.stroke([...d.rings[0], d.rings[0][0], d.rings[0][1]], 5); }
+for (const r of surface) blocked.stroke(r.pts, r.w + (vehicular(r) ? 3 : 1.6));
+for (const a of areas) if (['water', 'parking', 'pitch', 'playground', 'plaza', 'farmland'].includes(a.cls)) blocked.fill(a.rings);
+const cover = new Mask(H, 2);
+for (const a of areas) { const v = { residential: 1, campus: 1, park: 2, wood: 3 }[a.cls]; if (v) cover.fill(a.rings, v); }
+// Wood polygons are listed first but must not be erased by a park drawn over them.
+for (const a of areas) if (a.cls === 'wood') cover.fill(a.rings, 3);
+// Lamps are mapped to a metre or two, road widths are estimated: move lamps to the kerb.
+let lampsMoved = 0;
+for (let i = 0; i < lamps.length; i += 2) for (let pass = 0; pass < 2; pass++) for (const r of surface) if (r.cls in WIDTH && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+  const q = closestOnSegment(lamps[i], lamps[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), out = r.w / 2 + 0.6;
+  if (q.d >= out) continue;
+  const dx = r.pts[k + 2] - r.pts[k], dz = r.pts[k + 3] - r.pts[k + 1], l = Math.hypot(dx, dz) || 1, ux = q.d > 0.01 ? (lamps[i] - q.x) / q.d : -dz / l, uz = q.d > 0.01 ? (lamps[i + 1] - q.z) / q.d : dx / l;
+  lamps[i] = q.x + ux * out; lamps[i + 1] = q.z + uz * out; if (!pass) lampsMoved++;
+}
+const forest: number[] = [], planted: number[] = treeNodes.slice();
+const STEP = 5.5;
+for (let z = -H; z < H; z += STEP) for (let x = -H; x < H; x += STEP) {
+  const px = x + rnd() * STEP, pz = z + rnd() * STEP, r = rnd();
+  if (!inside(px, pz) || blocked.get(px, pz)) continue;
+  const c = cover.get(px, pz);
+  if (c === 3 ? r < 0.85 : c === 2 ? r < 0.22 : c === 1 && r < 0.13) (c === 3 ? forest : planted).push(px, pz);
+}
+for (const r of surface) if (['secondary', 'tertiary', 'residential', 'primary'].includes(r.cls) && !r.bridge && r.name) {
+  let carry = 4;
+  for (let k = 0; k + 3 < r.pts.length; k += 2) {
+    const dx = r.pts[k + 2] - r.pts[k], dz = r.pts[k + 3] - r.pts[k + 1], L = Math.hypot(dx, dz);
+    for (; carry < L; carry += 9) for (const side of [-1, 1]) {
+      const off = (r.w / 2 + 1.9) * side, x = r.pts[k] + (dx / L) * carry - (dz / L) * off, z = r.pts[k + 1] + (dz / L) * carry + (dx / L) * off;
+      if (inside(x, z) && !blocked.get(x, z)) planted.push(x, z);
+    }
+    carry -= L;
+  }
+}
+
+// ---------------------------------------------------------------- chunks
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const chunkOf = (v: number) => Math.max(0, Math.min(NC - 1, Math.floor((v + H) / CS)));
+const chunks: ChunkData[] = [];
+for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
+  const heights: number[] = [], per = CS / TC;
+  for (let j = 0; j <= per; j++) for (let i = 0; i <= per; i++) heights.push(Math.round(ground[(cz * per + j) * TN + cx * per + i] * 100));
+  chunks.push({ cx, cz, heights, buildings: [], roads: [], areas: [], decks: [], treesForest: [], treesPlanted: [], lamps: [], crossings: [] });
+}
+const at = (x: number, z: number) => chunks[chunkOf(z) * NC + chunkOf(x)];
+/** Adds an item to every chunk its padded bounding box touches (geometry is not clipped). */
+const spread = (l: number[], pad: number, add: (c: ChunkData) => void) => {
+  const b = bounds(l);
+  if (b.x1 + pad < -H || b.x0 - pad > H || b.z1 + pad < -H || b.z0 - pad > H) return;
+  for (let j = chunkOf(b.z0 - pad); j <= chunkOf(b.z1 + pad); j++) for (let i = chunkOf(b.x0 - pad); i <= chunkOf(b.x1 + pad); i++) add(chunks[j * NC + i]);
+};
+const heightSources: Record<string, number> = {};
+for (const { cx, cz, area: _a, ...b } of drafts) {
+  if (!b.part) heightSources[b.hs] = (heightSources[b.hs] ?? 0) + 1;
+  at(cx, cz).buildings.push({ ...b, rings: b.rings.map(r => r.map(r2)), h: r2(b.h), gMin: r2(b.gMin), gMean: r2(b.gMean) });
+}
+for (const { layer: _l, tunnel: _t, nodes: _n, id: _i, ...r } of surface) { const o: Road = { ...r, w: r2(r.w), pts: r.pts.map(r2) }; spread(r.pts, r.w + 4, c => c.roads.push(o)); }
+for (const a of areas) { const o: Area = { cls: a.cls, rings: a.rings.map(r => r.map(r2)) }; spread(a.rings[0], 1, c => c.areas.push(o)); }
+for (const c of chains) {
+  let piece: Deck | null = null, home: ChunkData | null = null;
+  for (let i = 0; i + 1 < c.ys.length; i++) {
+    const a = [c.pts[2 * i], c.ys[i], c.pts[2 * i + 1]].map(r2), b = [c.pts[2 * i + 2], c.ys[i + 1], c.pts[2 * i + 3]].map(r2), to = at((a[0] + b[0]) / 2, (a[2] + b[2]) / 2);
+    if (to !== home || !piece) { piece = { w: r2(c.w + 1), cls: c.cls, pts: a }; home = to; to.decks.push(piece); }
+    piece.pts.push(...b);
+  }
+}
+const scatter = (l: number[], key: 'treesForest' | 'treesPlanted' | 'lamps' | 'crossings') => {
+  for (let i = 0; i < l.length; i += 2) { const c = at(l[i], l[i + 1]); c[key].push(Math.round((l[i] + H - c.cx * CS) * 10), Math.round((l[i + 1] + H - c.cz * CS) * 10)); }
+};
+scatter(forest, 'treesForest'); scatter(planted, 'treesPlanted'); scatter(lamps, 'lamps'); scatter(crossings, 'crossings');
+
+// ---------------------------------------------------------------- spawn, manifest
+const want = proj.toLocal(region.spawn.lat, region.spawn.lon);
+let spawn = { x: want.x, z: want.z, yaw: (-region.spawn.headingDeg * Math.PI) / 180 }, best = Infinity;
+for (const r of surface) if (r.name && r.cls in WIDTH && !r.bridge && !/motorway|trunk/.test(r.cls)) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+  const mx = (r.pts[k] + r.pts[k + 2]) / 2, mz = (r.pts[k + 1] + r.pts[k + 3]) / 2, d = Math.hypot(mx - want.x, mz - want.z);
+  // yaw 0 looks north (-z); positive turns left.
+  if (d < best) { best = d; spawn = { x: r2(mx), z: r2(mz), yaw: Math.atan2(-(r.pts[k + 2] - r.pts[k]), -(r.pts[k + 3] - r.pts[k + 1])) }; }
+}
+const base: number[] = [], BC = 50, BN = Math.round((2 * H) / BC) + 1;
+for (let j = 0; j < BN; j++) for (let i = 0; i < BN; i++) base.push(r2(groundAt(i * BC - H, j * BC - H)));
+// Land cover for the low-detail stand-ins, one digit per 25 m cell.
+let coverGrid = '';
+for (let z = -H + 12.5; z < H; z += 25) for (let x = -H + 12.5; x < H; x += 25) coverGrid += cover.get(x, z);
+const seen = new Set<string>();
+const uniq = places.filter(p => { const k = `${p.name}|${Math.round(p.x / 40)}|${Math.round(p.z / 40)}`; return !seen.has(k) && !!seen.add(k); })
+  .map(p => ({ ...p, x: r2(p.x), z: r2(p.z) })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
+const stats = { buildings: drafts.filter(d => !d.part).length, buildingsOverture: drafts.filter(d => d.src === 'overture').length,
+  ...Object.fromEntries(Object.entries(heightSources).map(([k, v]) => [`height:${k}`, v])),
+  roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
+  treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, lamps: lamps.length / 2, places: uniq.length };
+const KINDS: BuildingKind[] = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'];
+const skyline: Record<string, number[][]> = {};
+for (const d of drafts) if (!d.hidden && d.kind !== 'roof' && d.h >= 5)
+  (skyline[`${chunkOf(d.cx)}_${chunkOf(d.cz)}`] ??= []).push([r2(d.gMean), r2(d.h), KINDS.indexOf(d.kind), ...d.rings[0].map(v => Math.round(v * 10) / 10)]);
+const manifest: Manifest = { id: region.id, name: region.name, utcOffset: region.utcOffset, skyline, center: region.center, halfExtent: H, playRadius: region.playRadius, chunkSize: CS, terrainCell: TC,
+  far: { half: FH, cell: FC, heights: far.map(v => Math.round(v * 10) / 10) }, base: { cell: BC, heights: base }, spawn,
+  cover: coverGrid,
+  numbered: drafts.filter(d => /^\d{2,4}(동)?$/.test(d.name ?? '')).map((d): [string, number, number] => [d.name!.replace('동', ''), r2(d.cx), r2(d.cz)]).sort((a, b) => a[0].localeCompare(b[0])),
+  chunks: chunks.map(c => `${c.cx}_${c.cz}`), places: uniq,
+  sources: { osm: osm.osm3s.timestamp_osm_base, dem: demFile.source, overture: overture?.release ?? null }, stats };
+fs.mkdirSync(path.join(outDir, 'chunks'), { recursive: true });
+let bytes = 0;
+for (const c of chunks) { const s = JSON.stringify(c); bytes += s.length; fs.writeFileSync(path.join(outDir, 'chunks', `${c.cx}_${c.cz}.json`), s); }
+fs.writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest));
+let lo = Infinity, hi = -Infinity; for (const v of ground) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+console.log(stats, overtureLicences);
+console.log(`terrain ${lo.toFixed(1)}..${hi.toFixed(1)} m, DEM masked ${(bare.maskedShare * 100).toFixed(1)}%, ${chunks.length} chunks, ${(bytes / 1e6).toFixed(1)} MB; spawn`, spawn);
