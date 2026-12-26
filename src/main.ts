@@ -8,7 +8,8 @@ import { buildFar } from './terrain/terrain-mesh.ts';
 import { Environment } from './environment/environment.ts';
 import { lampHeadMaterial } from './environment/vegetation.ts';
 import { Input } from './player/input.ts';
-import { Player } from './player/controller.ts';
+import { WorldMap } from './ui/worldmap.ts';
+import { Player, type Mode } from './player/controller.ts';
 import { Minimap } from './ui/minimap.ts';
 import { $, credit, nearestPlace, roadAt, setupLegend, setupPlaces } from './ui/hud.ts';
 
@@ -51,7 +52,7 @@ async function main() {
   let quality: Quality = (params.get('quality') as Quality) in QUALITY ? params.get('quality') as Quality : touch ? 'low' : 'high';
   const physics = new WorldPhysics(world.halfExtent, world.chunkSize, world.terrainCell);
   const streamer = new WorldStreamer(scene, world, url, physics, facades, QUALITY[quality]);
-  const player = new Player(physics, world.halfExtent), input = new Input(canvas, $('stick')), map = new Minimap($<HTMLCanvasElement>('map'));
+  const player = new Player(physics, world.halfExtent), input = new Input(canvas, $('stick')), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map'));
 
   // ---- view size and adaptive resolution
   let scale = 1;
@@ -70,12 +71,24 @@ async function main() {
   for (const b of document.querySelectorAll<HTMLButtonElement>('#presets button')) b.onclick = () => setHour(Number(b.dataset.h));
   const menu = $('menu'), toggleMenu = (open = menu.hidden) => { menu.hidden = !open; $('menu-btn').setAttribute('aria-expanded', String(open)); if (open) document.exitPointerLock?.(); };
   $('menu-btn').onclick = () => toggleMenu();
-  const setFly = (on: boolean) => {
-    if (on && !player.flying) player.pos.y += 25;
-    player.flying = on; $('b-fly').classList.toggle('active', on); $('b-up').textContent = on ? '상승' : '점프'; $('b-down').hidden = !on;
+  scene.add(player.avatar.root);
+  const setMode = (m: Mode) => {
+    player.setMode(m); const fly = m === 'fly';
+    $('b-fly').classList.toggle('active', fly); $('b-bike').classList.toggle('active', m === 'bike'); $('b-up').textContent = fly ? '상승' : '점프'; $('b-up').hidden = m === 'bike'; $('b-down').hidden = !fly;
+    for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.classList.toggle('active', b.dataset.m === m);
   };
-  input.bind($('b-run'), 'run', true); input.bind($('b-up'), 'up'); input.bind($('b-down'), 'down'); $('b-fly').onclick = () => setFly(!player.flying);
-  input.onKey = c => { if (c === 'KeyF') setFly(!player.flying); if (c === 'KeyM') toggleMenu(); };
+  const flip = (m: Mode) => setMode(player.mode === m ? 'walk' : m), setFly = (on: boolean) => setMode(on ? 'fly' : 'walk');
+  const setView = (v: 'first' | 'third') => { player.view = v; $('view-btn').textContent = v === 'third' ? '1인칭으로' : '3인칭으로'; }, flipView = () => setView(player.view === 'third' ? 'first' : 'third');
+  setMode('walk'); setView('third');
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.onclick = () => setMode(b.dataset.m as Mode);
+  $('b-bike').onclick = () => flip('bike'); $('b-view').onclick = $('view-btn').onclick = flipView;
+  bigMap.me = () => ({ x: player.pos.x, z: player.pos.z, yaw: player.yaw }); bigMap.onGo = (x, z) => player.teleport(x, z);
+  $('map').onclick = () => void bigMap.toggle(true); $('open-map').onclick = () => { toggleMenu(false); void bigMap.toggle(true); };
+  input.bind($('b-run'), 'run', true); input.bind($('b-up'), 'up'); input.bind($('b-down'), 'down'); $('b-fly').onclick = () => flip('fly');
+  input.onKey = c => {
+    if (c === 'KeyN') void bigMap.toggle(); if (c === 'Escape') void bigMap.toggle(false); if (bigMap.open) return;
+    if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
+  };
   $<HTMLSelectElement>('quality').onchange = e => setQuality((e.target as HTMLSelectElement).value as Quality);
   $('source').onclick = () => { const on = !streamer.sourceView; streamer.setSourceView(on); $('source').classList.toggle('active', on); $('legend').hidden = !on; };
   // iPhone Safari has no page fullscreen; adding the page to the home screen does the same.
@@ -92,7 +105,7 @@ async function main() {
   let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, slow = 0, manual = false;
   const frame = (now: number) => {
     const dt = Math.min(0.1, (now - last) / 1000); last = now; frames++;
-    if (!manual) { player.update(dt, input); player.apply(camera); }
+    if (!manual) { player.update(dt, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
     streamer.update(player.pos.x, player.pos.z); env.update(player.pos, camera); renderer.render(scene, camera);
     if (now - since >= 1000) {
       fps = (frames * 1000) / (now - since); frames = 0; since = now;
@@ -114,7 +127,7 @@ async function main() {
 
   // ---- hooks used by scripts/verify-*.ts
   (window as unknown as Record<string, unknown>).__world = {
-    player, physics, streamer, world, renderer, env, setHour, setFly, setQuality,
+    player, physics, streamer, world, renderer, camera, env, input, bigMap, setHour, setFly, setMode, setView, setQuality,
     get fps() { return fps; }, get ready() { return !player.waiting && streamer.loading === 0; },
     look(x: number, y: number, z: number, tx: number, ty: number, tz: number) { manual = true; player.pos.x = x; player.pos.z = z; player.pos.y = y; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); },
     release() { manual = false; },

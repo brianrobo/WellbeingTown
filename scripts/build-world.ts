@@ -7,7 +7,7 @@ import { Mask } from './lib/raster.ts';
 import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
 import { sampleGrid } from '../src/terrain/heightfield.ts';
 import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../src/geo/polygon.ts';
-import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, Place, Road } from '../src/geo/types.ts';
+import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, MapData, Place, Road } from '../src/geo/types.ts';
 
 const { region, rawDir, outDir, proj } = loadRegion();
 const read = (f: string) => JSON.parse(fs.readFileSync(path.join(rawDir, f), 'utf8'));
@@ -140,6 +140,20 @@ for (const e of osm.elements) {
 }
 const surface = raw.filter(r => !r.tunnel);
 const vehicular = (r: Road) => r.cls in WIDTH || r.cls === 'rail';
+
+// Lane lines stop where another street joins or crosses.
+const legs = new Map<number, { r: RawRoad; n: number }[]>();
+const street = (r: Road) => r.cls in WIDTH && r.cls !== 'service';
+for (const r of surface) if (street(r)) r.nodes.forEach((id, i) => { const l = legs.get(id) ?? []; l.push({ r, n: i && i < r.nodes.length - 1 ? 2 : 1 }); legs.set(id, l); });
+for (const r of surface) if (street(r) && r.nodes.length * 2 === r.pts.length) {
+  const gaps: number[] = []; let s = 0;
+  r.nodes.forEach((id, i) => {
+    if (i) s += Math.hypot(r.pts[2 * i] - r.pts[2 * i - 2], r.pts[2 * i + 1] - r.pts[2 * i - 1]);
+    const l = legs.get(id)!; if (l.reduce((a, b) => a + b.n, 0) < 3) return;
+    const others = l.filter(o => o.r !== r && o.r.name !== r.name), w = Math.max(...(others.length ? others : l).map(o => o.r.w)) / 2 + 1; gaps.push(Math.round((s - w) * 10) / 10, Math.round((s + w) * 10) / 10);
+  });
+  if (gaps.length) r.gaps = gaps;
+}
 
 // ---------------------------------------------------------------- terrain
 const demAt = demSampler(demFile.tiles, proj);
@@ -377,6 +391,12 @@ const KINDS: BuildingKind[] = ['apartment', 'house', 'commercial', 'civic', 'roo
 const skyline: Record<string, number[][]> = {};
 for (const d of drafts) if (!d.hidden && d.kind !== 'roof' && d.h >= 5)
   (skyline[`${chunkOf(d.cx)}_${chunkOf(d.cz)}`] ??= []).push([r2(d.gMean), r2(d.h), KINDS.indexOf(d.kind), ...d.rings[0].map(v => Math.round(v * 10) / 10)]);
+const r1 = (l: number[]) => l.map(v => Math.round(v * 10) / 10), touches = (l: number[]) => { const b = bounds(l); return b.x1 > -H && b.x0 < H && b.z1 > -H && b.z0 < H; };
+const mapData: MapData = {
+  roads: surface.filter(r => touches(r.pts)).map(r => ({ cls: r.cls, name: r.name, w: r2(r.w), pts: r1(r.pts) })), areas: areas.filter(a => touches(a.rings[0])).map(a => ({ cls: a.cls, rings: a.rings.map(r1) })),
+  buildings: drafts.filter(d => !d.part).flatMap(d => d.rings.map(r1)), labels: uniq.filter(p => p.type !== 'bus_stop').map((p): [string, number, number, boolean] => [p.name, p.x, p.z, /park|residential|school|university|library|station/.test(p.type)]).sort((a, b) => +b[3] - +a[3]),
+  numbers: drafts.filter(d => !d.part && /^\d{3,4}(동)?$/.test(d.name ?? '')).map(d => [d.name!, r2(d.cx), r2(d.cz)]) };
+fs.writeFileSync(path.join(outDir, 'map.json'), JSON.stringify(mapData));
 const manifest: Manifest = { id: region.id, name: region.name, utcOffset: region.utcOffset, skyline, center: region.center, halfExtent: H, playRadius: region.playRadius, chunkSize: CS, terrainCell: TC,
   far: { half: FH, cell: FC, heights: far.map(v => Math.round(v * 10) / 10) }, base: { cell: BC, heights: base }, spawn,
   cover: coverGrid,

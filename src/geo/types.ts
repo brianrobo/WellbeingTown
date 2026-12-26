@@ -22,7 +22,11 @@ export interface Building {
 export interface Road {
   cls: string; name?: string; w: number; wEst: boolean; lanes: number; oneway: boolean;
   pts: number[]; bridge?: boolean;
+  /** Stretches inside junctions without lane lines: [from, to, ...] metres along pts. */
+  gaps?: number[];
 }
+/** Whole-region vector map, loaded when the full map is opened. */
+export interface MapData { roads: { cls: string; name?: string; w: number; pts: number[] }[]; areas: Area[]; buildings: number[][]; labels: [string, number, number, boolean][]; numbers: [string, number, number][] }
 export interface Area { cls: string; rings: number[][] }
 /** Bridge deck piece: [x,y,z,...] centre line. */
 export interface Deck { w: number; cls: string; pts: number[] }

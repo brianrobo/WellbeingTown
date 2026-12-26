@@ -21,7 +21,7 @@ const desktop = { viewport: { width: 1600, height: 900 } };
 
 async function views() {
   const p = await open('?quality=high', desktop);
-  await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/01-spawn.png` });
+  await p.evaluate(() => __world.setView('first')); await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/01-spawn.png` });
   const shot = async (name: string, a: number[], hour: number) => { await p.evaluate(([a, h]: any) => { __world.setHour(h); __world.look(...a); }, [a, hour] as any); await p.waitForTimeout(300); await ready(p); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/${name}.png` }); };
   await shot('02-aerial-south', [0, 330, 620, 0, 90, -50], 10);
   await shot('03-aerial-west', [-650, 260, 250, 50, 90, 0], 15);
@@ -76,11 +76,26 @@ async function tablet() {
   await p.setViewportSize({ width: 820, height: 1180 }); await p.tap('#menu-btn'); await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/09-tablet-portrait.png` });
 }
 
+async function exploring() {
+  const p = await open('?quality=medium', { viewport: { width: 1200, height: 750 } });
+  await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/20-third-person.png` });
+  const cam = () => p.evaluate(() => { const c = __world.camera.position, q = __world.player.pos; return Math.hypot(c.x - q.x, c.z - q.z); });
+  const far = await cam(); await p.keyboard.press('v'); await p.waitForTimeout(150); check('V: 3인칭과 1인칭 전환', far > 2 && (await cam()) < 0.05, `${far.toFixed(1)} m → ${(await cam()).toFixed(1)} m`); await p.keyboard.press('v');
+  await p.keyboard.press('b'); const a = await p.evaluate(() => ({ p: __world.player.pos.toArray(), h: __world.player.heading }));
+  await p.keyboard.down('w'); await p.waitForTimeout(3500); const v = await p.evaluate(() => __world.player.speed * 3.6); await p.screenshot({ path: `${OUT}/21-bike.png` });
+  await p.keyboard.down('d'); await p.waitForTimeout(900); await p.screenshot({ path: `${OUT}/22-bike-turn.png` }); await p.keyboard.up('d'); const b = await p.evaluate(() => ({ p: __world.player.pos.toArray(), h: __world.player.heading }));
+  check('B: 자전거 주행과 조향', v > 12 && v < 40 && a.h - b.h > 0.15, `${v.toFixed(0)} km/h, 우회전 ${((a.h - b.h) * 57.3).toFixed(0)}도`);
+  await p.keyboard.up('w'); await p.keyboard.down('s'); await p.waitForTimeout(2200); await p.keyboard.up('s'); await p.waitForTimeout(900); check('자전거 제동', (await p.evaluate(() => __world.player.speed)) < 1.5);
+  await p.keyboard.press('b'); await p.keyboard.press('n'); await p.waitForFunction(() => (document.getElementById('map-msg') as HTMLElement).hidden, null, { timeout: 8000 }); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/23-full-map.png` });
+  await p.mouse.click(800, 300); const go = await p.isVisible('#map-go'); await p.click('#map-go'); await p.waitForTimeout(200); await ready(p); const c = await p.evaluate(() => __world.player.pos.toArray());
+  check('전체 지도에서 고른 곳으로 이동', go && Math.hypot(c[0] - b.p[0], c[2] - b.p[2]) > 60 && !(await p.isVisible('#map-view')), `${Math.hypot(c[0] - b.p[0], c[2] - b.p[2]).toFixed(0)} m`);
+}
+
 async function phone() {
   const p = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
   check('폰: 터치 UI와 낮은 품질 자동 선택', await p.evaluate(() => document.body.classList.contains('touch') && (document.getElementById('quality') as HTMLSelectElement).value === 'low'));
   const layout = () => p.evaluate(() => {
-    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'stick'], bad: string[] = [];
+    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'b-bike', 'b-view', 'stick'], bad: string[] = [];
     ids.forEach((a, i) => { const r = box(a); if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) bad.push(a + ' 화면 밖'); for (const b of ids.slice(i + 1)) { const q = box(b); if (r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom) bad.push(a + '/' + b + ' 겹침'); } });
     return bad;
   });
@@ -106,8 +121,8 @@ async function performance_() {
 const gpu = await (async () => { const p = await browser.newPage(); const g = await p.evaluate(() => { const gl = document.createElement('canvas').getContext('webgl2')!, e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'unknown'; }); await p.close(); return g; })();
 console.log('GPU:', gpu);
 await (await open('?quality=low', desktop)).context().close();
-const settled = await Promise.allSettled([views(), walking(), tablet(), phone()]);
-settled.forEach((s, i) => { if (s.status === 'rejected') check(['views', 'walking', 'tablet', 'phone'][i], false, String(s.reason).slice(0, 400)); });
+const settled = await Promise.allSettled([views(), walking(), tablet(), phone(), exploring()]);
+settled.forEach((s, i) => { if (s.status === 'rejected') check(['views', 'walking', 'tablet', 'phone', 'exploring'][i], false, String(s.reason).slice(0, 400)); });
 for (const c of browser.contexts()) await c.close();
 if (!process.argv.includes('--no-perf')) await performance_();
 check('콘솔 오류 없음', errors.length === 0, [...new Set(errors)].slice(0, 5).join(' | '));

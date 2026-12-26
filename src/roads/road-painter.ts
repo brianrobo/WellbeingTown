@@ -3,6 +3,7 @@
  * laying ribbon meshes means roads follow every slope with no z-fighting.
  */
 import type { Area, ChunkData, Road } from '../geo/types.ts';
+import { VEHICLE, offsetLine } from './marking-mesh.ts';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 const AREA_FILL: Record<string, string> = {
@@ -10,7 +11,6 @@ const AREA_FILL: Record<string, string> = {
   campus: '#a09d86', park: '#7c9a52', parking: '#6d6e70', playground: '#c08a5c', pitch: '#5d8a58', plaza: '#b9afa0',
 };
 const MAJOR = /^(motorway|trunk|primary|secondary|tertiary)$/;
-const VEHICLE = /^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|service)(_link)?$/;
 const SIDEWALK = /^(primary|secondary|tertiary|residential)$/;
 const RANK = ['track', 'path', 'footway', 'steps', 'cycleway', 'pedestrian', 'rail', 'service', 'living_street', 'unclassified', 'residential', 'tertiary', 'secondary', 'primary', 'trunk', 'motorway'];
 const PATH_FILL: Record<string, string> = { footway: '#b7ab9b', pedestrian: '#bdb2a3', path: '#a08a66', track: '#a08c69', steps: '#a9a196', cycleway: '#a4604f' };
@@ -43,9 +43,8 @@ export function paintGround(chunk: ChunkData, size: number, chunkSize: number, h
     }
   }
   for (const r of roads) if (VEHICLE.test(r.cls)) line(r, r.w, r.cls === 'service' || r.cls === 'living_street' ? '#6b6b6c' : '#4b4c4f');
-  // Markings only when a painted line covers a useful share of a texel.
-  if (s >= 1.9) for (const r of roads) if (VEHICLE.test(r.cls)) paintMarkings(g, r);
-  if (s >= 3) paintCrossings(g, chunk, roads, ox, oz);
+  // Close up, buildMarkings() supplies crisp lines; only the distant texture carries painted ones.
+  if (s >= 1.9 && s < 3) for (const r of roads) if (VEHICLE.test(r.cls)) paintMarkings(g, r);
   return cv.transferToImageBitmap();
 }
 const rank = (r: Road) => RANK.indexOf(r.cls.replace('_link', ''));
@@ -57,43 +56,16 @@ function paintArea(g: Ctx, a: Area) {
   g.fill('evenodd');
   if (a.cls === 'pitch') { g.lineWidth = 0.15; g.strokeStyle = '#e8e8e0'; g.stroke(); }
 }
-/** Line shifted sideways by off metres (positive = right of the drawing direction). */
-function offset(p: number[], off: number) {
-  const n = p.length / 2, out: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1), dx = p[2 * b] - p[2 * a], dz = p[2 * b + 1] - p[2 * a + 1], l = Math.hypot(dx, dz) || 1;
-    out.push(p[2 * i] - (dz / l) * off, p[2 * i + 1] + (dx / l) * off);
-  }
-  return out;
-}
 function paintMarkings(g: Ctx, r: Road) {
   if (r.lanes < 2 && !MAJOR.test(r.cls)) return;
   if (r.cls === 'service' || r.cls === 'living_street') return;
   const lane = r.w / Math.max(1, r.lanes);
   g.lineCap = 'butt';
-  const put = (off: number, colour: string, dash: number[]) => { g.lineWidth = 0.15; g.strokeStyle = colour; g.setLineDash(dash); trace(g, offset(r.pts, off)); g.stroke(); };
+  const put = (off: number, colour: string, dash: number[]) => { g.lineWidth = 0.15; g.strokeStyle = colour; g.setLineDash(dash); trace(g, offsetLine(r.pts, off)); g.stroke(); };
   for (let i = 1; i < r.lanes; i++) {
     const off = i * lane - r.w / 2, centre = !r.oneway && i === Math.round(r.lanes / 2);
     if (centre && r.lanes > 2) { put(off - 0.15, '#d9a92e', []); put(off + 0.15, '#d9a92e', []); }
     else put(off, centre ? '#d9a92e' : '#dcdcd6', centre ? [] : [3, 5]);
   }
   g.setLineDash([]);
-}
-/** Zebra bars, aligned with the nearest carriageway. */
-function paintCrossings(g: Ctx, c: ChunkData, roads: Road[], ox: number, oz: number) {
-  g.fillStyle = '#e4e4de';
-  for (let i = 0; i < c.crossings.length; i += 2) {
-    const x = ox + c.crossings[i] / 10, z = oz + c.crossings[i + 1] / 10;
-    let best = 3, dir: [number, number] | null = null, w = 0;
-    for (const r of roads) if (VEHICLE.test(r.cls)) for (let k = 0; k + 3 < r.pts.length; k += 2) {
-      const ax = r.pts[k], az = r.pts[k + 1], dx = r.pts[k + 2] - ax, dz = r.pts[k + 3] - az, l = dx * dx + dz * dz;
-      if (!l) continue;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l)), d = Math.hypot(x - ax - dx * t, z - az - dz * t);
-      if (d < best) { best = d; w = r.w; const q = Math.sqrt(l); dir = [dx / q, dz / q]; }
-    }
-    if (!dir) continue;
-    g.save(); g.transform(dir[0], dir[1], -dir[1], dir[0], x, z);
-    for (let o = -w / 2 + 0.3; o < w / 2 - 0.4; o += 0.9) g.fillRect(-1.8, o, 3.6, 0.45);
-    g.restore();
-  }
 }

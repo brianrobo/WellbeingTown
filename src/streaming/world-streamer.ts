@@ -11,7 +11,7 @@ import { TREES, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lam
 import type { Request, Response } from './chunk.worker.ts';
 
 export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number }
-interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; buildings: THREE.Mesh[] }
+interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; marks: THREE.Mesh | null; buildings: THREE.Mesh[] }
 type Loaded = Extract<Response, { type: 'loaded' }>;
 
 export function toGeometry(a: MeshArrays | { position: Float32Array; normal: Float32Array; uv?: Float32Array; color?: Float32Array; index: Uint32Array }) {
@@ -29,6 +29,7 @@ export class WorldStreamer {
   sourceView = false; errors: string[] = [];
   private workers: Worker[]; private pending = new Set<string>(); private inbox: Response[] = []; private standIns = new Map<string, THREE.Group>();
   private deckMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  private markMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 });
   private x = 0; private z = 0;
   private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
   constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
@@ -104,17 +105,18 @@ export class WorldStreamer {
   }
   private setGround(c: Pick<Chunk, 'ground' | 'size'>, bmp: ImageBitmap, size: number) {
     const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; t.onUpdate = () => bmp.close();
-    c.ground.map?.dispose(); c.ground.map = t; c.ground.needsUpdate = true; c.size = size;
+    c.ground.map?.dispose(); c.ground.map = t; c.ground.needsUpdate = true; c.size = size; const marks = (c as Partial<Chunk>).marks; if (marks) marks.visible = size > this.options.farTexture;
   }
   private install(m: Loaded) {
     const { data } = m, group = new THREE.Group(), ground = new THREE.MeshLambertMaterial();
-    const c: Chunk = { key: m.key, cx: data.cx, cz: data.cz, data, heights: m.heights, group, ground, size: m.size, asked: m.size, trees: [], treesNear: false, buildings: [] };
+    const c: Chunk = { key: m.key, cx: data.cx, cz: data.cz, data, heights: m.heights, group, ground, size: m.size, asked: m.size, trees: [], treesNear: false, marks: null, buildings: [] };
     this.setGround(c, m.ground, m.size);
     const land = new THREE.Mesh(toGeometry(m.terrain), ground); land.receiveShadow = true; group.add(land);
     for (const b of m.buildings) {
       const g = toGeometry(b); g.userData = { color: g.attributes.color, src: new THREE.BufferAttribute(b.srcColor, 3) };
       const mesh = new THREE.Mesh(g, this.facades.normal[b.facade]); mesh.userData.facade = b.facade; mesh.castShadow = mesh.receiveShadow = true; c.buildings.push(mesh); group.add(mesh);
     }
+    if (m.markings) { c.marks = new THREE.Mesh(toGeometry(m.markings), this.markMaterial); c.marks.receiveShadow = true; c.marks.visible = m.size > this.options.farTexture; group.add(c.marks); }
     if (m.decks) { const d = new THREE.Mesh(toGeometry(m.decks), this.deckMaterial); d.castShadow = d.receiveShadow = true; group.add(d); }
     if (m.labels) {
       const t = new THREE.Texture(m.labels.atlas); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
@@ -156,7 +158,7 @@ export class WorldStreamer {
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
         const mat = o.material as THREE.MeshLambertMaterial;
-        if (mat === c.ground || mat.polygonOffset) { mat.map?.dispose(); mat.dispose(); }
+        if (mat === c.ground || (mat.polygonOffset && mat !== this.markMaterial)) { mat.map?.dispose(); mat.dispose(); }
       }
     });
     this.physics.remove(c.key); this.chunks.delete(c.key); this.standIns.get(c.key)!.visible = true; this.send(c.key, { type: 'drop', key: c.key });

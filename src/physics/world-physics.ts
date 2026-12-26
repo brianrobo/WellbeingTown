@@ -50,6 +50,12 @@ export class WorldPhysics {
     }
     return g;
   }
+  /** True inside terrain or a building: used by the camera. */
+  solid(x: number, y: number, z: number) {
+    const g = this.terrain(x, z); if (g !== null && y < g + 0.15) return true;
+    for (const p of this.near(x, z)) for (const c of p.colliders) if (y < c.top + 0.1 && y > c.bottom && x > c.x0 - 0.3 && x < c.x1 + 0.3 && z > c.z0 - 0.3 && z < c.z1 + 0.3 && inPolygon(x, z, c.rings)) return true;
+    return false;
+  }
   blocked(x: number, z: number, y: number, radius: number) {
     const b = { x, y, z }; this.resolve(b, radius, 1); return Math.hypot(b.x - x, b.z - z) > 1e-6;
   }
