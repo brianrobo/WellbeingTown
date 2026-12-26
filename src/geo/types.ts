@@ -16,6 +16,10 @@ export interface Building {
   gMin: number; gMean: number;
   /** Outline replaced by building:part volumes: collides, but is not drawn. */
   hidden?: boolean;
+  /** Low-rise terraced housing with estimated wall and stone colours (region file, `complexes`). */
+  look?: { wall: number; stone: number };
+  /** Shops at street level: outward direction, a point on the street, its height and slope, and mapped shops. */
+  street?: { nx: number; nz: number; x: number; z: number; y: number; slope: number; shops: [string, number, number][] };
   /** building:part volume: drawn, does not collide. */
   part?: boolean;
 }

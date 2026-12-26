@@ -4,38 +4,21 @@
  */
 import earcut from 'earcut';
 import type { Building, HeightSource } from '../geo/types.ts';
+import { eachEdge, FACADES, SHOP, Buf, hash, isGable, reverse, srgb, TILE, type Facade, type RGB } from './shape.ts';
+import { buildTerrace } from './terrace.ts';
 import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../geo/polygon.ts';
 
-export const FACADES = ['apartment', 'glass', 'low', 'shop', 'plain'] as const;
-export type Facade = (typeof FACADES)[number];
 export interface BuildingArrays { facade: Facade; position: Float32Array; normal: Float32Array; uv: Float32Array; color: Float32Array; srcColor: Float32Array; index: Uint32Array }
 export interface LabelQuads { position: Float32Array; normal: Float32Array; uv: Float32Array; index: Uint32Array; atlas: ImageBitmap }
 
-/** Facade textures repeat every 8 bays by 8 storeys. */
-export const TILE = 8;
-/** Height of a shop front. */
-const SHOP = 4;
-type RGB = [number, number, number];
-const srgb = (hex: number): RGB => [16, 8, 0].map(s => Math.pow(((hex >> s) & 255) / 255, 2.2)) as RGB;
 export const SOURCE_HEX: Record<HeightSource, number> = { 'osm-height': 0x2fa36b, 'osm-levels': 0x58a7e0, overture: 0x8a6fd1, 'est-neighbour': 0xe8b23a, 'est-default': 0xdd6b4d };
 const SOURCE = Object.fromEntries(Object.entries(SOURCE_HEX).map(([k, v]) => [k, srgb(v)])) as Record<HeightSource, RGB>;
 const PALETTE: Record<string, number[]> = {
   apartment: [0xefe9dd, 0xe9e2d3, 0xf1eee8, 0xe4dccd], house: [0xe3d6c2, 0xc99f82, 0xd8d3c8, 0xb98a6d], commercial: [0xd5d8da, 0xc8c2b8, 0xe0ddd6],
   civic: [0xd9c7ae, 0xcfc9be, 0xc6a78c], other: [0xd6d0c4, 0xc9c4ba, 0xdcd3c3], roof: [0xb8bdc2],
 };
-const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 /** Buildings of one numbered complex (8701, 8702, ...) share a colour. */
 const colourKey = (b: Building) => (/^\d{3,4}$/.test(b.name ?? '') ? b.name!.slice(0, -2) : b.id);
-
-class Buf {
-  p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; s: number[] = []; i: number[] = [];
-  quad(v: number[], n: RGB, u: number[], c: RGB, s: RGB) {
-    const k = this.p.length / 3;
-    this.p.push(...v); this.u.push(...u);
-    for (let q = 0; q < 4; q++) { this.n.push(...n); this.c.push(...c); this.s.push(...s); }
-    this.i.push(k, k + 1, k + 2, k, k + 2, k + 3);
-  }
-}
 
 export function buildBuildings(list: Building[]) {
   const bufs = Object.fromEntries(FACADES.map(f => [f, new Buf()])) as Record<Facade, Buf>;
@@ -47,12 +30,13 @@ export function buildBuildings(list: Building[]) {
     const storey = Math.max(2.4, (b.h - b.minH) / Math.max(1, b.levels - Math.round(b.minH / 3)));
     const main: Facade = b.kind === 'apartment' ? 'apartment' : b.kind === 'commercial' ? 'glass' : b.kind === 'roof' ? 'plain' : 'low';
     const rings = b.rings.map((r, i) => (signedArea(r) > 0 === (i === 0) ? r : reverse(r)));
-    let longest = 0; eachEdge(rings[0], (_a, _b, _c, _d, L) => { longest = Math.max(longest, L); });
+    
     const high = b.h - b.minH > 7 && !b.part && b.kind !== 'house', deck = high ? top - 0.9 : top, accent = srgb([0xb9a58c, 0x8e9aa3, 0xa8907f, 0x9aa28f][hash(colourKey(b)) >> 3 & 3]);
     const mixed = (k: number): RGB => [0, 1, 2].map(i => tint[i] * (1 - k) + accent[i] * k) as RGB, low = mixed(0.75), gable = mixed(0.3);
-    if (b.kind !== 'roof') for (const r of rings) eachEdge(r, (ax, az, bx, bz, L) => {
+    if (b.look) buildTerrace(bufs, b, rings, src);
+    else if (b.kind !== 'roof') for (const r of rings) eachEdge(r, (ax, az, bx, bz, L) => {
       // Gable ends of slab blocks are blank walls in Korean apartment blocks.
-      const blank = L < 2.2 || (b.kind === 'apartment' && L < longest * 0.45 && L < 15);
+      const blank = L < 2.2 || (b.kind === 'apartment' && isGable(r, ax, az, bx, bz, L));
       const f = blank ? 'plain' : main, bay = f === 'glass' ? 3 : 3.4, bays = Math.max(1, Math.round(L / bay)), nrm: RGB = [(bz - az) / L, 0, -(bx - ax) / L];
       /** Wall piece between fractions s..t of the edge and heights y0..y1. */
       const wall = (face: Facade, s: number, t: number, y0: number, y1: number, c: RGB, nb = bays) => {
@@ -88,16 +72,9 @@ function plant(buf: Buf, b: Building, rings: number[][], y: number, c: RGB, s: R
   spots.sort((a, e) => e[2] - a[2]); const used: [number, number][] = [];
   for (const [x, z, d] of spots) {
     if (used.length >= (b.kind === 'apartment' ? Math.min(3, Math.ceil(best / 28)) : 2) || d < 2) break; if (used.some(([a, e]) => Math.hypot(a - x, e - z) < 14)) continue; used.push([x, z]);
-    const big = b.kind === 'apartment', hw = Math.min(d * 0.7, big ? 3 : 1.8), hd = Math.min(d * 0.7, big ? 2.4 : 1.2), hh = big ? 3.6 : 1.7;
+    const big = b.kind === 'apartment' && !b.look, hw = Math.min(d * 0.7, big ? 3 : 1.8), hd = Math.min(d * 0.7, big ? 2.4 : 1.2), hh = big ? 3.6 : 1.7;
     const at = (i: number, j: number) => [x + ux * hw * i - uz * hd * j, z + uz * hw * i + ux * hd * j], ring = [...at(-1, -1), ...at(1, -1), ...at(1, 1), ...at(-1, 1)], o = signedArea(ring) > 0 ? ring : reverse(ring);
     eachEdge(o, (ax, az, bx, bz, L) => buf.quad([ax, y, az, ax, y + hh, az, bx, y + hh, bz, bx, y, bz], [(bz - az) / L, 0, -(bx - ax) / L], [0, 0, 0, 0, 0, 0, 0, 0], c, s)); roof(buf, [o], y + hh, c, s);
-  }
-}
-function reverse(r: number[]) { const o: number[] = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); return o; }
-function eachEdge(r: number[], f: (ax: number, az: number, bx: number, bz: number, L: number) => void) {
-  for (let i = 0; i < r.length; i += 2) {
-    const j = (i + 2) % r.length, L = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]);
-    if (L > 0.05) f(r[i], r[i + 1], r[j], r[j + 1], L);
   }
 }
 function roof(b: Buf, rings: number[][], y: number, c: RGB, s: RGB, down = false) {
@@ -116,21 +93,30 @@ function roof(b: Buf, rings: number[][], y: number, c: RGB, s: RGB, down = false
 
 /** Real building numbers and names from the map, painted high on the walls. */
 export function buildLabels(list: Building[]): LabelQuads | null {
-  const items = list.filter(b => b.name && !b.part && b.kind !== 'roof').map(b => ({ b, number: /^\d{2,4}(동)?$/.test(b.name!) }));
+  const items = list.filter(b => b.name && !b.part && b.kind !== 'roof').map(b => ({ b, text: b.name!, number: /^\d{2,4}(동)?$/.test(b.name!), shop: null as [string, number, number] | null }));
+  // Mapped shops get their own name on the sign band.
+  for (const b of list) for (const shop of b.street?.shops ?? []) items.push({ b, text: shop[0], number: false, shop });
   if (!items.length) return null;
   const W = 512, CH = 64, cv = new OffscreenCanvas(W, Math.pow(2, Math.ceil(Math.log2(items.length * CH)))), g = cv.getContext('2d')!;
   const p: number[] = [], n: number[] = [], u: number[] = [], idx: number[] = [];
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  items.forEach(({ b, number }, row) => {
+  items.forEach(({ b, text, number, shop }, row) => {
     const y = row * CH, cw = number ? 160 : W;
     if (!number) { g.fillStyle = '#26323a'; g.fillRect(0, y, W, CH); }
     g.fillStyle = number ? '#3b4a55' : '#ffffff';
     g.font = `bold ${number ? 56 : 40}px "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif`;
-    g.fillText(b.name!, cw / 2, y + CH / 2 + 3, cw - 12);
+    g.fillText(text, cw / 2, y + CH / 2 + 3, cw - 12);
     const ring = signedArea(b.rings[0]) > 0 ? b.rings[0] : reverse(b.rings[0]);
     const edges: number[][] = [];
     eachEdge(ring, (ax, az, bx, bz, L) => edges.push([ax, az, bx, bz, L]));
-    const longest = Math.max(...edges.map(e => e[4])), gables = edges.filter(e => e[4] > 5 && e[4] < Math.min(15, longest * 0.45));
+    const gables = edges.filter(([ax, az, bx, bz, L]) => L > 5 && isGable(ring, ax, az, bx, bz, L));
+    if (shop) {
+      const s = b.street!, [, x, z] = shop; let e = edges[0], best = Infinity;
+      for (const q of edges) { const c = closestOnSegment(x, z, q[0], q[1], q[2], q[3]); if (((q[3] - q[1]) * s.nx - (q[2] - q[0]) * s.nz) / q[4] > 0.7 && c.d < best) { best = c.d; e = q; } }
+      const [ax, az, bx, bz, L] = e, w = Math.min(4.8, L - 0.9), h = w * CH / cw, dx = (bx - ax) / L, dz = (bz - az) / L, at = Math.max(w / 2 + 0.45, Math.min(L - w / 2 - 0.45, (x - ax) * dx + (z - az) * dz)), cx = ax + dx * at + dz * 0.23, cz = az + dz * at - dx * 0.23, t = s.y + SHOP - 0.57 + h / 2, k = p.length / 3, v0 = y / cv.height, v1 = (y + CH) / cv.height;
+      p.push(cx - dx * w / 2, t - h, cz - dz * w / 2, cx - dx * w / 2, t, cz - dz * w / 2, cx + dx * w / 2, t, cz + dz * w / 2, cx + dx * w / 2, t - h, cz + dz * w / 2); u.push(cw / W, v1, cw / W, v0, 0, v0, 0, v1);
+      for (let q = 0; q < 4; q++) n.push(dz, 0, -dx); idx.push(k, k + 1, k + 2, k, k + 2, k + 3); return;
+    }
     const pick = (number && gables.length ? gables : edges).sort((a, c) => c[4] - a[4]).slice(0, number ? 3 : 2);
     for (const [ax, az, bx, bz, L] of pick) {
       const w = Math.min(L * 0.85, number ? (b.h > 20 ? 6.5 : 4) : 13), h = (w * CH) / cw, nx = (bz - az) / L, nz = -(bx - ax) / L;

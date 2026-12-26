@@ -11,6 +11,8 @@ export interface Region {
   /** exact: start precisely here, facing headingDeg, instead of along the nearest street. */
   spawn: { lat: number; lon: number; headingDeg: number; exact?: boolean };
   /** Extra searchable addresses. */
+  /** Low-rise terraced complexes by building number, with estimated colours. */
+  complexes?: { match: string; wall: string; stone: string }[];
   landmarks?: { name: string; lat: number; lon: number }[];
 }
 

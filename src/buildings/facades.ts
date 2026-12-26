@@ -1,6 +1,6 @@
 /** Procedural facade textures and the shared building materials. */
 import * as THREE from 'three';
-import { FACADES, TILE, type Facade } from './generator.ts';
+import { FACADES, TILE, type Facade } from './shape.ts';
 import { weatherproof } from '../environment/surface.ts';
 
 function draw(facade: Facade, PX: number) {
@@ -31,6 +31,12 @@ function draw(facade: Facade, PX: number) {
         glass(x + c * 0.12, y + c * 0.22, c * 0.5, c * 0.46, 2, '#ebe8e2', 0.5, 0.33); rect('#a9aba8', x + c * 0.72, y + c * 0.24, c * 0.18, c * 0.52); d.strokeStyle = '#8d908e'; d.lineWidth = 1.4 * u;
         for (let i = 1; i < 11; i++) { const py = y + c * (0.24 + (0.52 * i) / 11); d.beginPath(); d.moveTo(x + c * 0.72, py); d.lineTo(x + c * 0.9, py); d.stroke(); }
       }
+    } else if (facade === 'terrace') {
+      // Living room: near full-height sliding doors with a slim dark frame, and a narrow plain strip.
+      rect('#f4f1ea', x, y, c, c); glass(x + c * 0.07, y + c * 0.13, c * 0.7, c * 0.83, 3, '#55585a', 0.45, 0.42); if (b % 2) glass(x + c * 0.84, y + c * 0.13, c * 0.1, c * 0.5, 1, '#55585a', 0.2, 0.2);
+    } else if (facade === 'stone') {
+      // Eight metres square: panels of 1 m by 0.5 m with fine joints.
+      for (let i = 0; i < 2; i++) { const t = 226 + Math.floor(rnd() * 24); rect(`rgb(${t},${t - 2},${t - 6})`, x, y + (c * i) / 2, c, c / 2); rect('rgba(90,80,65,.38)', x, y + (c * i) / 2, c, 1.6 * u); rect('rgba(90,80,65,.3)', x + (i ? c / 2 : 0), y + (c * i) / 2, 1.4 * u, c / 2); }
     } else if (facade === 'glass') {
       rect('#d6d5d1', x, y, c, c); rect('#bdbcb8', x, y + c * 0.9, c, c * 0.1); glass(x + c * 0.03, y + c * 0.1, c * 0.94, c * 0.7, 2, '#8f969a', 0.25, 0.3);
     } else if (facade === 'shop') {
@@ -54,7 +60,7 @@ export class FacadeMaterials {
   readonly source = new THREE.MeshLambertMaterial({ vertexColors: true });
   constructor(px: number) {
     this.normal = Object.fromEntries(FACADES.map(f => [f, weatherproof(new THREE.MeshLambertMaterial(f === 'plain' ? { vertexColors: true }
-      : { vertexColors: true, ...draw(f, px), emissive: 0xffffff, emissiveIntensity: 0 }), 'building')])) as Record<Facade, THREE.MeshLambertMaterial>;
+      : { vertexColors: true, ...draw(f, f === 'stone' ? px / 2 : px), emissive: 0xffffff, emissiveIntensity: 0 }), 'building')])) as Record<Facade, THREE.MeshLambertMaterial>;
   }
   setNight(k: number) { for (const f of FACADES) if (f !== 'plain') this.normal[f].emissiveIntensity = k * (f === 'shop' ? 1.3 : 0.95); }
 }

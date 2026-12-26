@@ -50,6 +50,21 @@ test('every building triangle is wound towards its normal, including parapets an
     assert.ok((u[1] * v[2] - u[2] * v[1]) * n[0] + (u[2] * v[0] - u[0] * v[2]) * n[1] + (u[0] * v[1] - u[1] * v[0]) * n[2] > 0, `${kind} ${m.facade}`);
   }
 });
+test('stepped fronts have windows, only end walls are blank; terraced housing is wound outwards with shops at street level', () => {
+  // 8304: a 30 m slab whose front is broken into short pieces by two recesses.
+  const ring = [30, 0, 30, -15, 0, -15, 0, 0, 6, 0, 6, -2, 10, -2, 10, 0, 20, 0, 20, -2, 25, -2, 25, 0], slab: Building = { ...house([ring]), kind: 'apartment', name: '8304', h: 13.5, levels: 4, gMin: 0, gMean: 0 };
+  const frontOf = (b: Building, f: string) => { const a = buildBuildings([b]).find(q => q.facade === f); let n = 0; if (a) for (let i = 0; i < a.normal.length; i += 12) if (a.normal[i + 2] > 0.9) n++; return n; };
+  assert.equal(frontOf(slab, 'apartment') >= 5, true);
+  // An L of two wings: the two wing ends are blank, whichever wing is longer.
+  const ell: Building = { ...slab, name: undefined, h: 45, levels: 15, rings: [[0, 0, 40, 0, 40, 10, 10, 10, 10, 45, 0, 45]] }, stair = buildBuildings([ell]).find(q => q.facade === 'low')!;
+  assert.deepEqual([...new Set(Array.from({ length: stair.normal.length / 3 }, (_, i) => `${Math.round(stair.normal[3 * i]) + 0},${Math.round(stair.normal[3 * i + 2]) + 0}`))].sort(), ['0,1', '1,0']);
+  const t: Building = { ...slab, h: 17.5, look: { wall: 0xffffff, stone: 0xffffff }, street: { nx: 0, nz: 1, x: 15, z: 20, y: 0, slope: 0.04, shops: [['가게', 2, 1]] } };
+  assert.equal(frontOf(t, 'terrace'), 5); assert.ok(frontOf(t, 'shop') >= 5); assert.equal(frontOf({ ...t, street: undefined }, 'shop'), 0);
+  for (const a of buildBuildings([t])) for (let i = 0; i < a.index.length; i += 3) {
+    const [p, q, r] = [a.index[i], a.index[i + 1], a.index[i + 2]].map(k => [a.position[3 * k], a.position[3 * k + 1], a.position[3 * k + 2]]), u = q.map((v, k) => v - p[k]), w = r.map((v, k) => v - p[k]);
+    const c = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], k = 3 * a.index[i]; assert.ok(c[0] * a.normal[k] + c[1] * a.normal[k + 1] + c[2] * a.normal[k + 2] > 0, `${a.facade} triangle ${i / 3}`);
+  }
+});
 test('building walls and roofs face outwards', () => {
   for (const ring of [box(0, 0, 10, 6), [0, 0, 0, 6, 10, 6, 10, 0]]) for (const m of buildBuildings([{ ...house([ring]), h: 6 }])) for (let i = 0; i < m.index.length; i += 3) {
     const [a, b, c] = [0, 1, 2].map(k => [...m.position.slice(m.index[i + k] * 3, m.index[i + k] * 3 + 3)]), u = b.map((v, k) => v - a[k]), v = c.map((w, k) => w - a[k]);

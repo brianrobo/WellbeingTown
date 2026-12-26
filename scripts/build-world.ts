@@ -5,6 +5,7 @@ import { loadRegion } from './lib/region.ts';
 import { lineOf, polygonsOf, type OsmElement } from './lib/osm-geometry.ts';
 import { Mask } from './lib/raster.ts';
 import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
+import { SHOP } from '../src/buildings/shape.ts';
 import { sampleGrid } from '../src/terrain/heightfield.ts';
 import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../src/geo/polygon.ts';
 import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, MapData, Place, Road } from '../src/geo/types.ts';
@@ -75,9 +76,10 @@ for (const e of osm.elements) {
     addBuilding(`${e.type}/${e.id}${i ? `#${i}` : ''}`, 'osm', kindOf(t), t.name, rings, h, lv, minH, 'osm-height', !t.building));
 }
 // An outline whose parts cover most of it is drawn through the parts.
-const parts = drafts.filter(d => d.part);
+// The centre of an L or V shape can lie outside it, so equal shapes are matched by centre and area.
+const parts = drafts.filter(d => d.part), within = (p: Draft, d: Draft) => inPolygon(p.cx, p.cz, d.rings) || Math.hypot(p.cx - d.cx, p.cz - d.cz) < 1 && Math.abs(p.area - d.area) < d.area * 0.05;
 for (const d of drafts) if (!d.part) {
-  const cover = parts.filter(p => inPolygon(p.cx, p.cz, d.rings) && p.minH < 3).reduce((s, p) => s + p.area, 0);
+  const cover = parts.filter(p => within(p, d) && p.minH < 3).reduce((s, p) => s + p.area, 0);
   if (cover > d.area * 0.6) d.hidden = true;
 }
 // Overture only fills gaps: a footprint is added when it does not touch an OSM building.
@@ -228,6 +230,23 @@ applyCuts(ground, TN, TC, H, cuts);
 const roadMask = new Mask(H + 10, 2.5);
 for (const r of surface) if (r.cls in WIDTH && r.cls !== 'service' && !r.bridge) roadMask.stroke(r.pts, r.w + 4);
 gradeRoads(ground, TN, TC, H, roadMask);
+// Terraced complexes. Where a shop is mapped at the wall, the ground in front is levelled to the street
+// (the 30 m elevation model shows a slope there) and the housing storeys stand above the shops.
+const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|restaurant|fast_food|bank|pharmacy|clinic|dentist|bar|pub|ice_cream|fuel)$/.test(t.amenity ?? '');
+for (const d of drafts) { const c = region.complexes?.find(q => new RegExp(q.match).test(d.name ?? '')); if (c) d.look = { wall: parseInt(c.wall.slice(1), 16), stone: parseInt(c.stone.slice(1), 16) }; }
+for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.tags)) {
+  const p = proj.toLocal(e.lat!, e.lon!), edge = (r: number[]) => { let q = 99; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); return q; };
+  const d = drafts.find(o => o.look && Math.hypot(o.cx - p.x, o.cz - p.z) < 60 && edge(o.rings[0]) < 4); if (!d) continue;
+  if (d.street) { d.street.shops.push([e.tags.name, p.x, p.z]); continue; }
+  let best = 30, w = 0, qx = 0, qz = 0;
+  for (const r of surface) if (street(r) && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(p.x, p.z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d < best) { best = q.d; w = r.w; qx = q.x; qz = q.z; } }
+  if (best >= 30) continue;
+  const nx = (qx - p.x) / best, nz = (qz - p.z) / best, tx = -nz, tz = nx, us: number[] = [], vs: number[] = []; for (let i = 0; i < d.rings[0].length; i += 2) { const dx = d.rings[0][i] - qx, dz = d.rings[0][i + 1] - qz; us.push(dx * tx + dz * tz); vs.push(-dx * nx - dz * nz); }
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), um = (u0 + u1) / 2, x = qx + tx * um, z = qz + tz * um, y0 = groundAt(qx + tx * u0, qz + tz * u0), y1 = groundAt(qx + tx * u1, qz + tz * u1), slope = (y1 - y0) / (u1 - u0);
+  d.street = { nx, nz, x, z, y: (y0 + y1) / 2, slope, shops: [[e.tags.name, p.x, p.z]] };
+  for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) { const dx = i * TC - H - x, dz = j * TC - H - z, u = dx * tx + dz * tz, v = -dx * nx - dz * nz; if (Math.abs(u) < (u1 - u0) / 2 + 3 && v > w / 2 && v < v0 + 8) ground[j * TN + i] = d.street.y + u * slope; }
+  const at = (u: number, v: number) => [x + tx * u - nx * v, z + tz * u - nz * v], h = (u1 - u0) / 2; areas.push({ cls: 'plaza', rings: [[...at(-h, w / 2), ...at(h, w / 2), ...at(h, v0 + 3), ...at(-h, v0 + 3)]] });
+}
 // Grading may shift the abutments slightly: tilt each deck to meet them again.
 for (const c of chains) {
   const n = c.ys.length, a = groundAt(c.pts[0], c.pts[1]) - c.ys[0], b = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]) - c.ys[n - 1], lim = (v: number) => Math.max(-1.5, Math.min(1.5, v));
@@ -255,10 +274,10 @@ for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) {
 for (const d of drafts) {
   let lo = Infinity, sum = 0, n = 0; const r = d.rings[0];
   for (let i = 0; i < r.length; i += 2) { const g = groundAt(r[i], r[i + 1]); lo = Math.min(lo, g); sum += g; n++; }
-  d.gMin = lo; d.gMean = sum / n;
+  d.gMin = lo; d.gMean = sum / n; if (d.street) d.h += d.street.y + SHOP - d.gMean;
 }
 // Parts of one building stand on the outline's ground, not each on their own.
-for (const p of parts) { const o = drafts.find(d => !d.part && inPolygon(p.cx, p.cz, d.rings)); if (o) { p.gMin = o.gMin; p.gMean = o.gMean; } }
+for (const p of parts) { const o = drafts.find(d => !d.part && within(p, d)); if (o) { p.gMin = o.gMin; p.gMean = o.gMean; } }
 
 // ---------------------------------------------------------------- land cover, scatter
 const AREA: [string, (t: Record<string, string>) => boolean][] = [
@@ -293,7 +312,6 @@ for (const e of osm.elements) {
 // Tall unspecified buildings on residential land are apartment blocks.
 for (const d of drafts) if (d.kind === 'other' && d.levels >= 5 && areas.some(a => a.cls === 'residential' && inPolygon(d.cx, d.cz, a.rings))) d.kind = 'apartment';
 // A building with a mapped shop, restaurant or office inside or at its door is commercial.
-const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|restaurant|fast_food|bank|pharmacy|clinic|dentist|bar|pub|ice_cream|fuel)$/.test(t.amenity ?? '');
 for (const e of osm.elements) if (e.type === 'node' && e.tags && trade(e.tags)) {
   const p = proj.toLocal(e.lat!, e.lon!); let best = 9, hit: Draft | null = null;
   for (const d of drafts) if (!d.part && Math.hypot(d.cx - p.x, d.cz - p.z) < 90) { let q = inPolygon(p.x, p.z, d.rings) ? 0 : 99; const r = d.rings[0]; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); if (q < best) { best = q; hit = d; } }
