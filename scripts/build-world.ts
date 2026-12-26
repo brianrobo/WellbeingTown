@@ -388,13 +388,14 @@ let spawn = { x: want.x, z: want.z, yaw: (-region.spawn.headingDeg * Math.PI) / 
 for (const r of surface) if (r.name && r.cls in WIDTH && !r.bridge && !/motorway|trunk/.test(r.cls)) for (let k = 0; k + 3 < r.pts.length; k += 2) {
   const mx = (r.pts[k] + r.pts[k + 2]) / 2, mz = (r.pts[k + 1] + r.pts[k + 3]) / 2, d = Math.hypot(mx - want.x, mz - want.z);
   // yaw 0 looks north (-z); positive turns left.
-  if (d < best) { best = d; spawn = { x: r2(mx), z: r2(mz), yaw: Math.atan2(-(r.pts[k + 2] - r.pts[k]), -(r.pts[k + 3] - r.pts[k + 1])) }; }
+  if (!region.spawn.exact && d < best) { best = d; spawn = { x: r2(mx), z: r2(mz), yaw: Math.atan2(-(r.pts[k + 2] - r.pts[k]), -(r.pts[k + 3] - r.pts[k + 1])) }; }
 }
 const base: number[] = [], BC = 50, BN = Math.round((2 * H) / BC) + 1;
 for (let j = 0; j < BN; j++) for (let i = 0; i < BN; i++) base.push(r2(groundAt(i * BC - H, j * BC - H)));
 // Land cover for the low-detail stand-ins, one digit per 25 m cell.
 let coverGrid = '';
 for (let z = -H + 12.5; z < H; z += 25) for (let x = -H + 12.5; x < H; x += 25) coverGrid += cover.get(x, z);
+for (const l of region.landmarks ?? []) places.push({ name: l.name, type: 'address', ...proj.toLocal(l.lat, l.lon) });
 const seen = new Set<string>();
 const uniq = places.filter(p => { const k = `${p.name}|${Math.round(p.x / 40)}|${Math.round(p.z / 40)}`; return !seen.has(k) && !!seen.add(k); })
   .map(p => ({ ...p, x: r2(p.x), z: r2(p.z) })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));

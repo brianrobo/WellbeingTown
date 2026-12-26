@@ -7,6 +7,7 @@ import { centroid, inPolygon, signedArea } from '../src/geo/polygon.ts';
 import { WorldPhysics } from '../src/physics/world-physics.ts';
 import { sunPosition } from '../src/environment/sun.ts';
 import { buildBuildings } from '../src/buildings/generator.ts';
+import { fromPan, toPov } from '../src/ui/streetview.ts';
 import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
 
 const near = (a: number, b: number, e: number) => assert.ok(Math.abs(a - b) <= e, `${a} vs ${b}`);
@@ -71,4 +72,12 @@ test('every built world: chunks exist, borders match, spawn is free, height sour
     assert.deepEqual(named.filter(s => /정보원|부대|특공|변전|배수지|정수장|지역난방/.test(s)), [], 'restricted sites must not be published');
     assert.equal(p.blocked(m.spawn.x, m.spawn.z, p.terrain(m.spawn.x, m.spawn.z)!, 0.35), false);
   }
+});
+
+test('street view faces the same way as the 3D camera, at the same scale', () => {
+  // Yaw grows to the left from north, pan to the right.
+  near(toPov(0, 0, 70, 1280, 720).pan, 0, 1e-9); near(toPov(Math.PI / 2, 0, 70, 1280, 720).pan, -90, 1e-9); near(toPov(-Math.PI / 4, 0.2, 70, 1280, 720).pan, 45, 1e-9); near(toPov(0, 0.2, 70, 1280, 720).tilt, 11.46, 0.01);
+  for (const y of [-3, -1.2, 0, 0.7, 2.9, 7]) near(Math.sin(fromPan(toPov(y, 0, 70, 1280, 720).pan) - y), 0, 1e-9);
+  // Wide screens hit the viewer's limit; upright phones are widened to keep the walking arrow in view.
+  assert.equal(toPov(0, 0, 70, 390, 844).fov, 98); near(toPov(0, 0, 40, 1000, 500).fov, 72.1, 0.1); assert.equal(toPov(0, 0, 70, 1920, 1080).fov, 100);
 });

@@ -11,9 +11,10 @@ import { weatherproof } from './environment/surface.ts';
 import { lampHeadMaterial } from './environment/vegetation.ts';
 import { Input } from './player/input.ts';
 import { WorldMap } from './ui/worldmap.ts';
+import { StreetView } from './ui/streetview.ts';
 import { Player, type Mode } from './player/controller.ts';
 import { Minimap } from './ui/minimap.ts';
-import { $, credit, nearestPlace, roadAt, setupLegend, setupPlaces } from './ui/hud.ts';
+import { $, credit, nearestPlace, roadAt, roadsNear, setupLegend, setupPlaces } from './ui/hud.ts';
 
 type Quality = 'low' | 'medium' | 'high';
 const QUALITY: Record<Quality, StreamOptions & { ratio: number; shadow: number }> = {
@@ -54,7 +55,7 @@ async function main() {
   let quality: Quality = (params.get('quality') as Quality) in QUALITY ? params.get('quality') as Quality : touch ? 'low' : 'high';
   const physics = new WorldPhysics(world.halfExtent, world.chunkSize, world.terrainCell);
   const streamer = new WorldStreamer(scene, world, url, physics, facades, QUALITY[quality]);
-  const player = new Player(physics, world.halfExtent), input = new Input(canvas, $('stick')), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map'));
+  const player = new Player(physics, world.halfExtent), input = new Input(canvas, $('stick')), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map')), street = new StreetView(proj);
 
   // ---- view size and adaptive resolution
   let scale = 1;
@@ -90,8 +91,14 @@ async function main() {
   $('b-bike').onclick = () => flip('bike'); $('b-view').onclick = $('view-btn').onclick = flipView;
   bigMap.me = () => ({ x: player.pos.x, z: player.pos.z, yaw: player.yaw }); bigMap.onGo = (x, z) => player.teleport(x, z);
   $('map').onclick = () => void bigMap.toggle(true); $('open-map').onclick = () => { toggleMenu(false); void bigMap.toggle(true); };
+  const openStreet = () => { if (player.waiting || bigMap.open) return; toggleMenu(false); document.exitPointerLock?.(); street.show({ x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch, vfov: camera.fov }); };
+  street.nearby = (x, z) => roadsNear(streamer.chunks.values(), x, z, 150);
+  street.onClose = to => { input.look.x = input.look.y = 0; if (to.moved) { if (player.flying) setMode('walk'); player.teleport(to.x, to.z, to.yaw); } player.yaw = to.yaw; player.pitch = to.pitch; };
+  $('b-street').onclick = $('street-btn').onclick = openStreet;
   input.bind($('b-run'), 'run', true); input.bind($('b-up'), 'up'); input.bind($('b-down'), 'down'); $('b-fly').onclick = () => flip('fly');
   input.onKey = c => {
+    if (street.open) { if (c === 'Escape' || c === 'KeyR') street.close(); return; }
+    if (c === 'KeyR') { openStreet(); return; }
     if (c === 'KeyN') void bigMap.toggle(); if (c === 'Escape') void bigMap.toggle(false); if (bigMap.open) return;
     if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
   };
@@ -110,7 +117,9 @@ async function main() {
   // ---- loop
   let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, slow = 0, manual = false;
   const frame = (now: number) => {
-    const dt = Math.min(0.1, (now - last) / 1000); last = now; frames++;
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    // Behind the street view nothing is drawn, which saves battery on phones.
+    if (street.open) { since = now; frames = 0; return; } frames++;
     if (!manual) { player.update(dt, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
     weather.update(dt, env.night, canvas.height); env.setAir(weather.now.cloud, weather.now.fog); applyNight();
     streamer.update(player.pos.x, player.pos.z); env.update(player.pos, camera); renderer.render(scene, camera);
@@ -134,7 +143,7 @@ async function main() {
 
   // ---- hooks used by scripts/verify-*.ts
   (window as unknown as Record<string, unknown>).__world = {
-    player, physics, streamer, world, renderer, camera, env, input, bigMap, setHour, setFly, setMode, setView, setWeather, weather, setQuality,
+    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, setHour, setFly, setMode, setView, setWeather, weather, setQuality,
     get fps() { return fps; }, get ready() { return !player.waiting && streamer.loading === 0; },
     look(x: number, y: number, z: number, tx: number, ty: number, tz: number) { manual = true; player.pos.x = x; player.pos.z = z; player.pos.y = y; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); },
     release() { manual = false; },

@@ -15,6 +15,14 @@ export function roadAt(chunks: Iterable<{ data: ChunkData }>, x: number, z: numb
   }
   return name;
 }
+/** Closest points on the drivable streets around a place, nearest first, one per street. */
+export function roadsNear(chunks: Iterable<{ data: ChunkData }>, x: number, z: number, reach: number) {
+  const best = new Map<string, { x: number; z: number; d: number }>();
+  for (const c of chunks) for (const r of c.data.roads) if (/^(primary|secondary|tertiary|residential|unclassified|living_street|service)$/.test(r.cls)) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+    const q = closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), id = r.name ?? r.cls; if (q.d < reach && q.d < (best.get(id)?.d ?? Infinity)) best.set(id, { x: q.x, z: q.z, d: q.d });
+  }
+  return [...best.values()].sort((a, b) => a.d - b.d);
+}
 export function setupPlaces(world: Manifest, numbered: Target[], go: (t: Target) => void) {
   const input = $<HTMLInputElement>('search'), list = $('places'), all: Target[] = [...world.places, ...numbered];
   const show = () => {

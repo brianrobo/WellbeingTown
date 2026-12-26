@@ -15,7 +15,9 @@ const ready = (p: Page) => p.waitForFunction(() => (window as any).__world?.read
 async function open(query: string, opt: object) {
   const ctx = await browser.newContext(opt), p = await ctx.newPage();
   p.on('pageerror', e => errors.push(e.message)); p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  await p.goto(URL_ + query); await ready(p); return p;
+  await p.goto(URL_ + query); await ready(p);
+  // Checks start on a long straight street, whatever the region's own starting point is.
+  await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await p.waitForTimeout(150); await ready(p); return p;
 }
 const desktop = { viewport: { width: 1600, height: 900 } };
 
@@ -100,11 +102,35 @@ async function skies() {
   check('눈이 서서히 쌓임', lit[0] < 0.2 && lit[1] > 0.9, lit.map((v: number) => v.toFixed(2)).join(' → '));
 }
 
+/** Every run costs a few NAVER lookups out of the daily quota, so this stays short. */
+/** Where NAVER's walking arrow can be pressed right now, or null when none is on screen. */
+const arrow = (p: Page) => p.waitForFunction(() => {
+  for (const e of document.querySelectorAll('#pano .arrow_image')) { const r = e.getBoundingClientRect(), x = r.x + r.width / 2; for (let y = Math.max(r.top, 0) + 4; y < Math.min(r.bottom, innerHeight); y += 6) if (document.elementFromPoint(x, y) === e) return { x, y: Math.min(y + 12, innerHeight - 3) }; }
+  return null;
+}, null, { timeout: 6000 }).then(h => h.jsonValue()).catch(() => null);
+
+async function street() {
+  const p = await open('?quality=low', { viewport: { width: 1200, height: 720 } }), asked: string[] = []; p.on('request', r => { if (/naver|pstatic/.test(r.url())) asked.push(r.url()); });
+  const at = () => p.evaluate(() => ({ open: __world.street.open, x: __world.player.pos.x, z: __world.player.pos.z, yaw: __world.player.yaw })), shown = () => p.waitForFunction(() => document.getElementById('pano')!.style.visibility === 'visible' || /없습니다|못했습니다/.test(document.getElementById('street-msg')!.textContent!), null, { timeout: 20_000 });
+  await p.evaluate(() => __world.player.teleport(99, 127, 0, false)); await p.waitForTimeout(300); await ready(p); await p.keyboard.press('r'); await p.waitForTimeout(400);
+  const ask = await p.isVisible('#street-ask'), before = asked.length; await p.click('#street-no'); check('거리뷰: 동의 전에는 네이버에 접속하지 않음', ask && before === 0 && !(await at()).open);
+  await p.keyboard.press('r'); await p.click('#street-yes'); await shown(); const info = await p.textContent('#street-info'), a = await at();
+  check('거리뷰: 웰빙타운로 20 앞에서 열림', (await p.isVisible('#pano')) && /촬영/.test(info ?? ''), `${await p.textContent('#street-title')} · ${info}`);
+  const pov = await p.evaluate(() => __world.street.viewer.getPov()); check('거리뷰: 3D와 같은 방향', Math.abs(pov.pan) < 1, `pan ${pov.pan.toFixed(1)}°`);
+  // Turn to the east and step along the street with NAVER's own arrow.
+  await p.evaluate(() => __world.street.viewer.setPov({ pan: 90, tilt: 0, fov: 90 })); await p.waitForTimeout(1200); const id = await p.evaluate(() => __world.street.viewer.getPanoId()); const to = await arrow(p); if (to) await p.mouse.click(to.x, to.y); await p.waitForFunction(i => __world.street.viewer.getPanoId() !== i, id, { timeout: 6000 }).catch(() => {}); await p.waitForTimeout(500);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(300); await ready(p); const b = await at(), far = Math.hypot(b.x - a.x, b.z - a.z); check('거리뷰: 걸어간 자리와 방향으로 3D 복귀', !b.open && far > 1.5 && far < 60 && Math.abs(Math.abs(b.yaw) - Math.PI / 2) < 0.1, `${far.toFixed(0)} m 이동, ${(-b.yaw * 57.3).toFixed(0)}°`);
+  await p.evaluate(() => { __world.setFly(true); __world.player.teleport(-700, -1000, 0, false); }); await p.waitForTimeout(300); await ready(p); await p.keyboard.press('r'); await shown().catch(() => {}); const none = await p.textContent('#street-msg'); await p.keyboard.press('r'); check('거리뷰: 없는 곳에서는 안내', /없습니다/.test(none ?? ''), (none ?? '').split('\n')[0]);
+  const m = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }); await m.evaluate(() => { localStorage.setItem('naver-streetview-consent', '1'); __world.player.teleport(99, 127, -Math.PI / 2, false); }); await m.waitForTimeout(300); await ready(m);
+  await m.tap('#b-street'); await m.waitForFunction(() => document.getElementById('pano')!.style.visibility === 'visible', null, { timeout: 20_000 }); await m.waitForTimeout(1500); const from = await m.evaluate(() => __world.street.viewer.getPanoId()); const to2 = await arrow(m); if (to2) await m.touchscreen.tap(to2.x, to2.y); await m.waitForFunction(i => __world.street.viewer.getPanoId() !== i, from, { timeout: 6000 }).catch(() => {});
+  const walked = await m.evaluate(() => __world.street.viewer.getPanoId()) !== from; await m.tap('#street-close'); check('거리뷰: 폰에서 화살표를 눌러 이동', walked && !(await m.isVisible('#street')));
+}
+
 async function phone() {
   const p = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
   check('폰: 터치 UI와 낮은 품질 자동 선택', await p.evaluate(() => document.body.classList.contains('touch') && (document.getElementById('quality') as HTMLSelectElement).value === 'low'));
   const layout = () => p.evaluate(() => {
-    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'b-bike', 'b-view', 'stick'], bad: string[] = [];
+    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'b-bike', 'b-view', 'b-street', 'stick'], bad: string[] = [];
     ids.forEach((a, i) => { const r = box(a); if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) bad.push(a + ' 화면 밖'); for (const b of ids.slice(i + 1)) { const q = box(b); if (r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom) bad.push(a + '/' + b + ' 겹침'); } });
     return bad;
   });
@@ -131,7 +157,7 @@ const gpu = await (async () => { const p = await browser.newPage(); const g = aw
 console.log('GPU:', gpu);
 await (await open('?quality=low', desktop)).context().close();
 // --only=views,skies picks groups; --perf-only skips straight to the measurement.
-const groups: Record<string, () => Promise<void>> = { views, walking, tablet, phone, exploring, skies }, only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(',');
+const groups: Record<string, () => Promise<void>> = { views, walking, tablet, phone, exploring, skies, street }, only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(',');
 const chosen = process.argv.includes('--perf-only') ? [] : Object.keys(groups).filter(g => !only || only.includes(g));
 const settled = await Promise.allSettled(chosen.map(g => groups[g]()));
 settled.forEach((s, i) => { if (s.status === 'rejected') check(chosen[i], false, String(s.reason).slice(0, 400)); });

@@ -9,5 +9,6 @@
   "farHalfExtent": 9050,
   "farCell": 100,
   "utcOffset": 9,
-  "spawn": { "lat": 37.30655, "lon": 127.04555, "headingDeg": 90 }
+  "spawn": { "lat": 37.305356, "lon": 127.048117, "headingDeg": 0, "exact": true },
+  "landmarks": [{ "name": "웰빙타운로 20 (광교웰빙타운호반가든하임)", "lat": 37.3055308, "lon": 127.0481165 }]
 }

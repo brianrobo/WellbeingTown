@@ -8,7 +8,10 @@ export interface Region {
   playRadius: number; halfExtent: number; chunkSize: number;
   terrainCell: number; farHalfExtent: number; farCell: number;
   utcOffset: number;
-  spawn: { lat: number; lon: number; headingDeg: number };
+  /** exact: start precisely here, facing headingDeg, instead of along the nearest street. */
+  spawn: { lat: number; lon: number; headingDeg: number; exact?: boolean };
+  /** Extra searchable addresses. */
+  landmarks?: { name: string; lat: number; lon: number }[];
 }
 
 /** Region id comes from argv (`npm run data:build -- my-region`). */

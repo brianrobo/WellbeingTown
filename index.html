@@ -13,7 +13,7 @@
 <body>
 <canvas id="view"></canvas>
 <header id="where"><strong id="road">불러오는 중</strong><span id="near"></span></header>
-<div id="map-box"><canvas id="map" role="button" aria-label="전체 지도 열기"></canvas><div id="stats"></div></div>
+<div id="map-box"><canvas id="map" role="button" aria-label="전체 지도 열기"></canvas><div id="stats"></div><button id="street-btn">실제 거리뷰 (R)</button></div>
 <button id="menu-btn" aria-expanded="false" aria-controls="menu">메뉴</button>
 <section id="menu" hidden>
   <label>시간 <output id="hour-out"></output><input id="hour" type="range" min="0" max="24" step="0.1" /></label>
@@ -27,15 +27,19 @@
   <button id="source">건물 높이 출처 보기</button>
   <ul id="legend" hidden></ul>
   <button id="full">전체 화면</button>
-  <p id="keys">WASD 이동 · 마우스 시점(화면 클릭) · Shift 달리기 · Space 점프 · B 자전거 · V 시점 전환 · N 전체 지도 · F 비행 · E/Q 상승/하강 · M 메뉴</p>
+  <p id="keys">WASD 이동 · 마우스 시점(화면 클릭) · Shift 달리기 · Space 점프 · B 자전거 · V 시점 전환 · N 전체 지도 · R 실제 거리뷰 · F 비행 · E/Q 상승/하강 · M 메뉴</p>
 </section>
 <div id="stick"><i></i></div>
 <div id="pads">
   <button id="b-run">달리기</button><button id="b-up">점프</button><button id="b-down" hidden>하강</button>
-  <button id="b-bike">자전거</button><button id="b-fly">비행</button><button id="b-view">시점</button>
+  <button id="b-bike">자전거</button><button id="b-fly">비행</button><button id="b-view">시점</button><button id="b-street">거리뷰</button>
 </div>
 <section id="map-view" hidden aria-label="전체 지도"><canvas id="big-map"></canvas><p id="map-msg">지도를 불러오는 중</p>
   <button id="map-close">닫기</button><div id="map-zoom"><button id="map-in" aria-label="확대">+</button><button id="map-out" aria-label="축소">−</button></div><button id="map-go" hidden>여기로 이동</button></section>
+<section id="street" hidden aria-label="실제 거리뷰"><div id="pano"></div>
+  <header><button id="street-close">3D로 돌아가기</button><div><strong id="street-title"></strong><span id="street-info"></span></div></header>
+  <p id="street-msg" hidden></p>
+  <div id="street-ask" role="dialog" aria-label="네이버 거리뷰 안내" hidden><strong>실제 거리뷰를 열까요?</strong><p>거리뷰는 네이버 지도 서비스로 표시됩니다. 여는 동안 보고 있는 위치, 접속 정보, 사용량이 네이버와 네이버 클라우드에 전달되어 서비스 운영에 쓰입니다.</p><div class="row two"><button id="street-no">취소</button><button id="street-yes">동의하고 보기</button></div></div></section>
 <footer id="credit"></footer>
 <div id="fatal" hidden></div>
 <script type="module" src="/src/main.ts"></script>
