@@ -8,7 +8,7 @@ import type { Projection } from '../geo/projection.ts';
 import { $ } from './hud.ts';
 
 /** Public by design: NAVER ties it to the registered web addresses. */
-const CLIENT_ID = 'fzq4tacogs', CONSENT = 'naver-streetview-consent';
+const CLIENT_ID = 'fzq4tacogs', CONSENT = 'naver-streetview-consent-2';
 export interface Spot { x: number; z: number; yaw: number; pitch: number; vfov: number }
 interface LatLng { lat(): number; lng(): number }
 interface Viewer { setPosition(p: LatLng): void; setPov(p: { pan: number; tilt: number; fov: number }): void; getPov(): { pan: number; tilt: number; fov: number }; getPosition(): LatLng; getLocation(): { panoId: string; title?: string; photodate?: string } | null; setSize(s: unknown): void }
