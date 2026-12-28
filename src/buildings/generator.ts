@@ -55,7 +55,7 @@ export function buildBuildings(list: Building[]) {
       }
     });
     roof(bufs.plain, rings, deck, roofTint, src);
-    if (high && b.id.includes('/')) plant(bufs.plain, b, rings, deck, mixed(0.4), src);
+    if (high && b.id.includes('/') && !b.look?.attics) plant(bufs.plain, b, rings, deck, mixed(0.4), src);
     if (b.kind === 'roof') roof(bufs.plain, rings, top - 0.4, roofTint, src, true);
   }
   return FACADES.filter(f => bufs[f].i.length).map((facade): BuildingArrays => {

@@ -4,6 +4,7 @@
 export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'est-neighbour' | 'est-default';
 export type BuildingKind = 'apartment' | 'house' | 'commercial' | 'civic' | 'roof' | 'other';
 
+export interface Look { wall: number; stone: number; terraces?: boolean; attics?: boolean }
 export interface Building {
   id: string;
   src: 'osm' | 'overture';
@@ -16,8 +17,8 @@ export interface Building {
   gMin: number; gMean: number;
   /** Outline replaced by building:part volumes: collides, but is not drawn. */
   hidden?: boolean;
-  /** Low-rise terraced housing with estimated wall and stone colours (region file, `complexes`). */
-  look?: { wall: number; stone: number };
+  /** Low-rise terraced housing with estimated colours (region file, `complexes`). */
+  look?: Look;
   /** Shops at street level: outward direction, a point on the street, its height and slope, and mapped shops. */
   street?: { nx: number; nz: number; x: number; z: number; y: number; slope: number; shops: [string, number, number][] };
   /** building:part volume: drawn, does not collide. */

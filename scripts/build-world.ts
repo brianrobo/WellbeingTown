@@ -233,7 +233,8 @@ gradeRoads(ground, TN, TC, H, roadMask);
 // Terraced complexes. Where a shop is mapped at the wall, the ground in front is levelled to the street
 // (the 30 m elevation model shows a slope there) and the housing storeys stand above the shops.
 const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|restaurant|fast_food|bank|pharmacy|clinic|dentist|bar|pub|ice_cream|fuel)$/.test(t.amenity ?? '');
-for (const d of drafts) { const c = region.complexes?.find(q => new RegExp(q.match).test(d.name ?? '')); if (c) d.look = { wall: parseInt(c.wall.slice(1), 16), stone: parseInt(c.stone.slice(1), 16) }; }
+const hex = (s: string) => parseInt(s.slice(1), 16);
+for (const d of drafts) { const c = region.complexes?.find(q => new RegExp(q.match).test(d.name ?? '')); if (c) d.look = { wall: hex(c.wall), stone: hex(c.stone), terraces: c.terraces, attics: c.attics }; }
 for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.tags)) {
   const p = proj.toLocal(e.lat!, e.lon!), edge = (r: number[]) => { let q = 99; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); return q; };
   const d = drafts.find(o => o.look && Math.hypot(o.cx - p.x, o.cz - p.z) < 60 && edge(o.rings[0]) < 4); if (!d) continue;

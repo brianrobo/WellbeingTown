@@ -11,8 +11,11 @@ export interface Region {
   /** exact: start precisely here, facing headingDeg, instead of along the nearest street. */
   spawn: { lat: number; lon: number; headingDeg: number; exact?: boolean };
   /** Extra searchable addresses. */
-  /** Low-rise terraced complexes by building number, with estimated colours. */
-  complexes?: { match: string; wall: string; stone: string }[];
+  /**
+   * Low-rise terraced complexes, by building number. Colours are estimates until checked on site.
+   * terraces, attics: published material mentions a terrace for every home and attic rooms.
+   */
+  complexes?: { match: string; name: string; wall: string; stone: string; terraces?: boolean; attics?: boolean }[];
   landmarks?: { name: string; lat: number; lon: number }[];
 }
 

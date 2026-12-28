@@ -28,6 +28,20 @@ export function eachEdge(r: number[], f: (ax: number, az: number, bx: number, bz
     if (L > 0.05) f(r[i], r[i + 1], r[j], r[j + 1], L, i);
   }
 }
+/** Drawing helpers for one wall: s runs along it from its start, o points out of it, both in metres. */
+export function wallTools(bufs: Bufs, src: RGB, ax: number, az: number, bx: number, bz: number, L: number) {
+  const tx = (bx - ax) / L, tz = (bz - az) / L, n: RGB = [tz, 0, -tx], at = (s: number, o: number) => [ax + tx * s + n[0] * o, az + tz * s + n[2] * o];
+  const wall = (f: Facade, s0: number, s1: number, y0: number, y1: number, c: RGB, u0: number, u1: number, v0: number, v1: number, o = 0) => {
+    const [x0, z0] = at(s0, o), [x1, z1] = at(s1, o); bufs[f].quad([x0, y0, z0, x0, y1, z0, x1, y1, z1, x1, y0, z1], n, f === 'plain' ? NO_UV : [u0, v0, u0, v1, u1, v1, u1, v0], c, src);
+  };
+  const box = (s0: number, s1: number, o0: number, o1: number, y0: number, y1: number, c: RGB) => {
+    const [p, q, w, k] = [at(s0, o0), at(s0, o1), at(s1, o1), at(s1, o0)], side = (e: number[], f: number[], m: RGB) => bufs.plain.quad([e[0], y0, e[1], e[0], y1, e[1], f[0], y1, f[1], f[0], y0, f[1]], m, NO_UV, c, src);
+    side(q, w, n); side(p, q, [-tx, 0, -tz]); side(w, k, [tx, 0, tz]); if (o0 < 0) side(k, p, [-n[0], 0, -n[2]]);
+    bufs.plain.quad([q[0], y1, q[1], p[0], y1, p[1], k[0], y1, k[1], w[0], y1, w[1]], [0, 1, 0], NO_UV, c, src);
+    bufs.plain.quad([q[0], y0, q[1], w[0], y0, w[1], k[0], y0, k[1], p[0], y0, p[1]], [0, -1, 0], NO_UV, c, src);
+  };
+  return { tx, tz, n, at, wall, box };
+}
 /** Direction and length of the longest wall: the axis of a slab block. */
 export function mainAxis(r: number[]) { const m = { x: 1, z: 0, L: 0 }; eachEdge(r, (ax, az, bx, bz, L) => { if (L > m.L) { m.L = L; m.x = (bx - ax) / L; m.z = (bz - az) / L; } }); return m; }
 /**

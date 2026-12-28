@@ -58,7 +58,7 @@ test('stepped fronts have windows, only end walls are blank; terraced housing is
   // An L of two wings: the two wing ends are blank, whichever wing is longer.
   const ell: Building = { ...slab, name: undefined, h: 45, levels: 15, rings: [[0, 0, 40, 0, 40, 10, 10, 10, 10, 45, 0, 45]] }, stair = buildBuildings([ell]).find(q => q.facade === 'low')!;
   assert.deepEqual([...new Set(Array.from({ length: stair.normal.length / 3 }, (_, i) => `${Math.round(stair.normal[3 * i]) + 0},${Math.round(stair.normal[3 * i + 2]) + 0}`))].sort(), ['0,1', '1,0']);
-  const t: Building = { ...slab, h: 17.5, look: { wall: 0xffffff, stone: 0xffffff }, street: { nx: 0, nz: 1, x: 15, z: 20, y: 0, slope: 0.04, shops: [['가게', 2, 1]] } };
+  const t: Building = { ...slab, h: 17.5, look: { wall: 0xffffff, stone: 0xffffff, terraces: true, attics: true }, street: { nx: 0, nz: 1, x: 15, z: 20, y: 0, slope: 0.04, shops: [['가게', 2, 1]] } };
   assert.equal(frontOf(t, 'terrace'), 5); assert.ok(frontOf(t, 'shop') >= 5); assert.equal(frontOf({ ...t, street: undefined }, 'shop'), 0);
   for (const a of buildBuildings([t])) for (let i = 0; i < a.index.length; i += 3) {
     const [p, q, r] = [a.index[i], a.index[i + 1], a.index[i + 2]].map(k => [a.position[3 * k], a.position[3 * k + 1], a.position[3 * k + 2]]), u = q.map((v, k) => v - p[k]), w = r.map((v, k) => v - p[k]);
