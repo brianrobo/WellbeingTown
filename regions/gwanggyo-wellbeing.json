@@ -11,7 +11,8 @@
   "utcOffset": 9,
   "spawn": { "lat": 37.305356, "lon": 127.048117, "headingDeg": 0, "exact": true },
   "complexes": [
-    { "match": "^83\\d\\d$", "name": "호반가든하임", "wall": "#ece3d1", "stone": "#c3b193", "terraces": true, "attics": true }
+    { "match": "^83\\d\\d$", "name": "호반가든하임", "wall": "#e8d9b0", "stone": "#a39b8e", "terraces": true, "attics": true }
   ],
+  "photos": [{ "building": "8304", "model": "8304", "slope": 0.02 }],
   "landmarks": [{ "name": "웰빙타운로 20 (광교웰빙타운호반가든하임)", "lat": 37.3055308, "lon": 127.0481165 }]
 }

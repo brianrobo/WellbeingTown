@@ -8,7 +8,7 @@ import * as THREE from 'three';
 export const surface = {
   uSnow: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uSkyCol: { value: new THREE.Color(0.5, 0.6, 0.7) },
 };
-export type SurfaceKind = 'ground' | 'land' | 'building' | 'tree' | 'mark';
+export type SurfaceKind = 'ground' | 'land' | 'building' | 'photo' | 'tree' | 'mark';
 const NOISE = `
 float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*37.); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }`;
@@ -32,6 +32,8 @@ const BODY: Record<SurfaceKind, string> = {
   #endif
   wetK=win*.75; diffuseColor.rgb*=(.93+.1*vn(vec2(vW.x+vW.z,vW.y)*.35))*(1.-uWet*.16*(1.-win));
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.87,.94),smoothstep(.55,.85,up)*smoothstep(.1,.6,uSnow));`,
+  photo: `
+  wetK=0.; diffuseColor.rgb*=1.-uWet*.16; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.87,.94),smoothstep(.55,.85,up)*smoothstep(.1,.6,uSnow));`,
   tree: `
   diffuseColor.rgb*=.62+.5*vn(vW.xz*3.1+vW.y*2.3)+.28*vn(vW.zy*7.);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.3,.29,.28),uSnow*.6);

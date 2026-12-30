@@ -1,6 +1,7 @@
 import type { ChunkData, HeightSource, Manifest } from '../geo/types.ts';
 import { closestOnSegment } from '../geo/polygon.ts';
 import { SOURCE_HEX } from '../buildings/generator.ts';
+import { PHOTO_HEX } from '../buildings/photo.ts';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const LEGEND: Record<HeightSource, string> = { 'osm-height': '실제: OSM 높이 태그', 'osm-levels': '실제 층수로 계산 (층당 3m)', overture: 'Overture 높이/층수', 'est-neighbour': '추정: 주변 아파트 층수', 'est-default': '추정: 건물 유형별 기본값' };
@@ -35,8 +36,9 @@ export function setupPlaces(world: Manifest, numbered: Target[], go: (t: Target)
   input.oninput = show; show();
 }
 export function setupLegend() {
-  $('legend').replaceChildren(...(Object.keys(LEGEND) as HeightSource[]).map(k => {
-    const li = document.createElement('li'), i = document.createElement('i'); i.style.background = `#${SOURCE_HEX[k].toString(16).padStart(6, '0')}`; li.append(i, LEGEND[k]); return li;
+  const rows: [number, string][] = [[PHOTO_HEX, '실제: 현장에서 찍은 외벽 사진'], ...(Object.keys(LEGEND) as HeightSource[]).map((k): [number, string] => [SOURCE_HEX[k], LEGEND[k]])];
+  $('legend').replaceChildren(...rows.map(([hex, text]) => {
+    const li = document.createElement('li'), i = document.createElement('i'); i.style.background = `#${hex.toString(16).padStart(6, '0')}`; li.append(i, text); return li;
   }));
 }
 export function nearestPlace(world: Manifest, x: number, z: number) {

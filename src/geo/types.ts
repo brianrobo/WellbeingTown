@@ -21,6 +21,8 @@ export interface Building {
   look?: Look;
   /** Shops at street level: outward direction, a point on the street, its height and slope, and mapped shops. */
   street?: { nx: number; nz: number; x: number; z: number; y: number; slope: number; shops: [string, number, number][] };
+  /** Walls come from photos taken on site: name of the ready-made model, drawn instead of the outline. */
+  photo?: string;
   /** building:part volume: drawn, does not collide. */
   part?: boolean;
 }

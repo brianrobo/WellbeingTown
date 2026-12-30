@@ -16,6 +16,8 @@ export interface Region {
    * terraces, attics: published material mentions a terrace for every home and attic rooms.
    */
   complexes?: { match: string; name: string; wall: string; stone: string; terraces?: boolean; attics?: boolean }[];
+  /** Buildings with photographed walls: model in public/world/<id>/photo, and the slope of the forecourt seen in the photos (metres per metre, eastwards). */
+  photos?: { building: string; model: string; slope: number }[];
   landmarks?: { name: string; lat: number; lon: number }[];
 }
 

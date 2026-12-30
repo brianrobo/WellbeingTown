@@ -23,7 +23,7 @@ const colourKey = (b: Building) => (/^\d{3,4}$/.test(b.name ?? '') ? b.name!.sli
 export function buildBuildings(list: Building[]) {
   const bufs = Object.fromEntries(FACADES.map(f => [f, new Buf()])) as Record<Facade, Buf>;
   for (const b of list) {
-    if (b.hidden) continue;
+    if (b.hidden || b.photo) continue;
     const pal = PALETTE[b.kind], tint = srgb(pal[hash(colourKey(b)) % pal.length]), src = SOURCE[b.hs];
     const roofTint = b.kind === 'house' ? srgb([0x7b5a49, 0x5d6468, 0x6f7a5c][hash(b.id) % 3]) : srgb(b.kind === 'apartment' ? 0x9aa08f : 0xa7a59f);
     const top = b.gMean + b.h, bottom = b.minH > 0 ? b.gMean + b.minH : b.gMin - 1.5;
@@ -93,9 +93,9 @@ function roof(b: Buf, rings: number[][], y: number, c: RGB, s: RGB, down = false
 
 /** Real building numbers and names from the map, painted high on the walls. */
 export function buildLabels(list: Building[]): LabelQuads | null {
-  const items = list.filter(b => b.name && !b.part && b.kind !== 'roof').map(b => ({ b, text: b.name!, number: /^\d{2,4}(동)?$/.test(b.name!), shop: null as [string, number, number] | null }));
+  const items = list.filter(b => b.name && !b.part && !b.photo && b.kind !== 'roof').map(b => ({ b, text: b.name!, number: /^\d{2,4}(동)?$/.test(b.name!), shop: null as [string, number, number] | null }));
   // Mapped shops get their own name on the sign band.
-  for (const b of list) for (const shop of b.street?.shops ?? []) items.push({ b, text: shop[0], number: false, shop });
+  for (const b of list) if (!b.photo) for (const shop of b.street?.shops ?? []) items.push({ b, text: shop[0], number: false, shop });
   if (!items.length) return null;
   const W = 512, CH = 64, cv = new OffscreenCanvas(W, Math.pow(2, Math.ceil(Math.log2(items.length * CH)))), g = cv.getContext('2d')!;
   const p: number[] = [], n: number[] = [], u: number[] = [], idx: number[] = [];

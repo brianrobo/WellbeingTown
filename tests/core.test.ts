@@ -96,3 +96,15 @@ test('street view faces the same way as the 3D camera, at the same scale', () =>
   // Wide screens hit the viewer's limit; upright phones are widened to keep the walking arrow in view.
   assert.equal(toPov(0, 0, 70, 390, 844).fov, 98); near(toPov(0, 0, 40, 1000, 500).fov, 72.1, 0.1); assert.equal(toPov(0, 0, 70, 1920, 1080).fov, 100);
 });
+
+test('the photographed building has a sound mesh and columns that block the way', () => {
+  const dir = 'public/world/gwanggyo-wellbeing', m = JSON.parse(fs.readFileSync(`${dir}/photo/8304.json`, 'utf8')), n = m.position.length / 3;
+  assert.equal(m.normal.length, n * 3); assert.equal(m.uv.length, n * 2); assert.ok(m.index.every((i: number) => i >= 0 && i < n)); assert.ok(m.uv.every((v: number) => v >= 0 && v <= 1));
+  for (const f of ['.webp', '-night.webp', '-source.png']) assert.ok(fs.statSync(`${dir}/photo/8304${f}`).size < 1.5e6);
+  const c: ChunkData = JSON.parse(fs.readFileSync(`${dir}/chunks/5_5.json`, 'utf8')), b = c.buildings.find(q => q.name === '8304')!, solids = c.buildings.filter(q => q.id.startsWith(`${b.id}~`));
+  assert.equal(b.photo, '8304'); assert.equal(solids.length, m.solids.length); assert.ok(solids.every(q => q.hidden));
+  // The outline is not drawn a second time.
+  assert.equal(buildBuildings([b, ...solids]).length, 0);
+  // Photo phones, faces and originals must stay private.
+  assert.match(fs.readFileSync('.gitignore', 'utf8'), /^photos\/$/m);
+});

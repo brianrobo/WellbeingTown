@@ -243,9 +243,9 @@ for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.t
   for (const r of surface) if (street(r) && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(p.x, p.z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d < best) { best = q.d; w = r.w; qx = q.x; qz = q.z; } }
   if (best >= 30) continue;
   const nx = (qx - p.x) / best, nz = (qz - p.z) / best, tx = -nz, tz = nx, us: number[] = [], vs: number[] = []; for (let i = 0; i < d.rings[0].length; i += 2) { const dx = d.rings[0][i] - qx, dz = d.rings[0][i + 1] - qz; us.push(dx * tx + dz * tz); vs.push(-dx * nx - dz * nz); }
-  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), um = (u0 + u1) / 2, x = qx + tx * um, z = qz + tz * um, y0 = groundAt(qx + tx * u0, qz + tz * u0), y1 = groundAt(qx + tx * u1, qz + tz * u1), slope = (y1 - y0) / (u1 - u0);
-  d.street = { nx, nz, x, z, y: (y0 + y1) / 2, slope, shops: [[e.tags.name, p.x, p.z]] };
-  for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) { const dx = i * TC - H - x, dz = j * TC - H - z, u = dx * tx + dz * tz, v = -dx * nx - dz * nz; if (Math.abs(u) < (u1 - u0) / 2 + 3 && v > w / 2 && v < v0 + 8) ground[j * TN + i] = d.street.y + u * slope; }
+  const u0 = Math.min(...us), u1 = Math.max(...us), v0 = Math.min(...vs), um = (u0 + u1) / 2, x = qx + tx * um, z = qz + tz * um, y0 = groundAt(qx + tx * u0, qz + tz * u0), y1 = groundAt(qx + tx * u1, qz + tz * u1), slope = (y1 - y0) / (u1 - u0), shot = region.photos?.find(q => q.building === d.name);
+  d.street = { nx, nz, x, z, y: (y0 + y1) / 2, slope: shot ? shot.slope * Math.sign(tx) : slope, shops: [[e.tags.name, p.x, p.z]] };
+  for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) { const dx = i * TC - H - x, dz = j * TC - H - z, u = dx * tx + dz * tz, v = -dx * nx - dz * nz; if (Math.abs(u) < (u1 - u0) / 2 + 3 && v > w / 2 && v < v0 + 8) ground[j * TN + i] = d.street.y + u * d.street.slope; }
   const at = (u: number, v: number) => [x + tx * u - nx * v, z + tz * u - nz * v], h = (u1 - u0) / 2; areas.push({ cls: 'plaza', rings: [[...at(-h, w / 2), ...at(h, w / 2), ...at(h, v0 + 3), ...at(-h, v0 + 3)]] });
 }
 // Grading may shift the abutments slightly: tilt each deck to meet them again.
@@ -276,6 +276,11 @@ for (const d of drafts) {
   let lo = Infinity, sum = 0, n = 0; const r = d.rings[0];
   for (let i = 0; i < r.length; i += 2) { const g = groundAt(r[i], r[i + 1]); lo = Math.min(lo, g); sum += g; n++; }
   d.gMin = lo; d.gMean = sum / n; if (d.street) d.h += d.street.y + SHOP - d.gMean;
+}
+// Photographed buildings bring their own mesh; its columns and shop fronts block the way like walls do.
+for (const q of region.photos ?? []) {
+  const d = drafts.find(o => o.name === q.building && !o.part), file = path.join(outDir, 'photo', `${q.model}.json`); if (!d || !fs.existsSync(file)) continue; d.photo = q.model;
+  (JSON.parse(fs.readFileSync(file, 'utf8')).solids as number[][]).forEach((r, i) => drafts.push({ ...d, id: `${d.id}~${i}`, name: undefined, photo: undefined, street: undefined, look: undefined, hidden: true, rings: [r], cx: (r[0] + r[4]) / 2, cz: (r[1] + r[5]) / 2 }));
 }
 // Parts of one building stand on the outline's ground, not each on their own.
 for (const p of parts) { const o = drafts.find(d => !d.part && within(p, d)); if (o) { p.gMin = o.gMin; p.gMean = o.gMean; } }
@@ -418,7 +423,7 @@ for (const l of region.landmarks ?? []) places.push({ name: l.name, type: 'addre
 const seen = new Set<string>();
 const uniq = places.filter(p => { const k = `${p.name}|${Math.round(p.x / 40)}|${Math.round(p.z / 40)}`; return !seen.has(k) && !!seen.add(k); })
   .map(p => ({ ...p, x: r2(p.x), z: r2(p.z) })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
-const stats = { buildings: drafts.filter(d => !d.part).length, buildingsOverture: drafts.filter(d => d.src === 'overture').length,
+const stats = { buildings: drafts.filter(d => !d.part && !d.id.includes('~')).length, buildingsOverture: drafts.filter(d => d.src === 'overture').length,
   ...Object.fromEntries(Object.entries(heightSources).map(([k, v]) => [`height:${k}`, v])),
   roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
   treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, lamps: lamps.length / 2, places: uniq.length };
@@ -429,7 +434,7 @@ for (const d of drafts) if (!d.hidden && d.kind !== 'roof' && d.h >= 5)
 const r1 = (l: number[]) => l.map(v => Math.round(v * 10) / 10), touches = (l: number[]) => { const b = bounds(l); return b.x1 > -H && b.x0 < H && b.z1 > -H && b.z0 < H; };
 const mapData: MapData = {
   roads: surface.filter(r => touches(r.pts)).map(r => ({ cls: r.cls, name: r.name, w: r2(r.w), pts: r1(r.pts) })), areas: areas.filter(a => touches(a.rings[0])).map(a => ({ cls: a.cls, rings: a.rings.map(r1) })),
-  buildings: drafts.filter(d => !d.part).flatMap(d => d.rings.map(r1)), labels: uniq.filter(p => p.type !== 'bus_stop').map((p): [string, number, number, boolean] => [p.name, p.x, p.z, /park|residential|school|university|library|station/.test(p.type)]).sort((a, b) => +b[3] - +a[3]),
+  buildings: drafts.filter(d => !d.part && !d.id.includes('~')).flatMap(d => d.rings.map(r1)), labels: uniq.filter(p => p.type !== 'bus_stop').map((p): [string, number, number, boolean] => [p.name, p.x, p.z, /park|residential|school|university|library|station/.test(p.type)]).sort((a, b) => +b[3] - +a[3]),
   numbers: drafts.filter(d => !d.part && /^\d{3,4}(동)?$/.test(d.name ?? '')).map(d => [d.name!, r2(d.cx), r2(d.cz)]) };
 fs.writeFileSync(path.join(outDir, 'map.json'), JSON.stringify(mapData));
 const manifest: Manifest = { id: region.id, name: region.name, utcOffset: region.utcOffset, skyline, center: region.center, halfExtent: H, playRadius: region.playRadius, chunkSize: CS, terrainCell: TC,

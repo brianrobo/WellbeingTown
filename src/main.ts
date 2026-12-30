@@ -65,7 +65,7 @@ async function main() {
 
   // ---- UI
   const hour = $<HTMLInputElement>('hour');
-  let lit = -1; const applyNight = () => { if (env.night === lit) return; lit = env.night; facades.setNight(lit); lampHeadMaterial.emissiveIntensity = lit * 4; };
+  let lit = -1; const applyNight = () => { if (env.night === lit) return; lit = env.night; facades.setNight(lit); streamer.photos.setNight(lit); lampHeadMaterial.emissiveIntensity = lit * 4; };
   const setHour = (h: number) => {
     hour.value = String(h); const m = Math.round(h * 60) % 1440;
     $('hour-out').textContent = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;

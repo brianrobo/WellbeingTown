@@ -7,6 +7,7 @@ import { sampleGrid } from '../terrain/heightfield.ts';
 import { buildBuildings } from '../buildings/generator.ts';
 import type { FacadeMaterials } from '../buildings/facades.ts';
 import type { WorldPhysics } from '../physics/world-physics.ts';
+import { PhotoModels } from '../buildings/photo.ts';
 import { weatherproof } from '../environment/surface.ts';
 import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, treeMaterial } from '../environment/vegetation.ts';
 import type { Request, Response } from './chunk.worker.ts';
@@ -27,14 +28,14 @@ export function toGeometry(a: MeshArrays | { position: Float32Array; normal: Flo
 
 export class WorldStreamer {
   readonly chunks = new Map<string, Chunk>();
-  sourceView = false; errors: string[] = [];
+  readonly photos: PhotoModels; sourceView = false; errors: string[] = [];
   private workers: Worker[]; private pending = new Set<string>(); private inbox: Response[] = []; private standIns = new Map<string, THREE.Group>();
   private deckMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'land');
   private markMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }), 'mark');
   private x = 0; private z = 0;
   private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
   constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
-    this.scene = scene; this.world = world; this.url = url; this.physics = physics; this.facades = facades; this.options = options;
+    this.scene = scene; this.world = world; this.url = url; this.physics = physics; this.facades = facades; this.options = options; this.photos = new PhotoModels(url);
     this.workers = Array.from({ length: Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2)) }, () => {
       const w = new Worker(new URL('./chunk.worker.ts', import.meta.url), { type: 'module' });
       w.onmessage = (e: MessageEvent<Response>) => this.inbox.push(e.data);
@@ -117,6 +118,7 @@ export class WorldStreamer {
       const g = toGeometry(b); g.userData = { color: g.attributes.color, src: new THREE.BufferAttribute(b.srcColor, 3) };
       const mesh = new THREE.Mesh(g, this.facades.normal[b.facade]); mesh.userData.facade = b.facade; mesh.castShadow = mesh.receiveShadow = true; c.buildings.push(mesh); group.add(mesh);
     }
+    for (const b of data.buildings) if (b.photo) this.photos.place(b.photo, group, () => this.chunks.get(c.key) === c).catch(e => { this.errors.push(`photo ${b.photo}: ${(e as Error).message}`); console.error('photo', b.photo, e); });
     if (m.markings) { c.marks = new THREE.Mesh(toGeometry(m.markings), this.markMaterial); c.marks.receiveShadow = true; c.marks.visible = m.size > this.options.farTexture; group.add(c.marks); }
     if (m.decks) { const d = new THREE.Mesh(toGeometry(m.decks), this.deckMaterial); d.castShadow = d.receiveShadow = true; group.add(d); }
     if (m.labels) {
@@ -149,7 +151,7 @@ export class WorldStreamer {
   private paintSource(c: Chunk) {
     for (const m of c.buildings) { const u = m.geometry.userData; m.geometry.setAttribute('color', this.sourceView ? u.src : u.color); m.material = this.sourceView ? this.facades.source : this.facades.normal[m.userData.facade as keyof FacadeMaterials['normal']]; }
   }
-  setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c); }
+  setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c); this.photos.setSourceView(on); }
   setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
   private unload(c: Chunk) {
     this.scene.remove(c.group); (c.group.userData.glow as THREE.Texture).dispose();
