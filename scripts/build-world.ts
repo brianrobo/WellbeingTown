@@ -248,6 +248,16 @@ for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.t
   for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) { const dx = i * TC - H - x, dz = j * TC - H - z, u = dx * tx + dz * tz, v = -dx * nx - dz * nz; if (Math.abs(u) < (u1 - u0) / 2 + 3 && v > w / 2 && v < v0 + 8) ground[j * TN + i] = d.street.y + u * d.street.slope; }
   const at = (u: number, v: number) => [x + tx * u - nx * v, z + tz * u - nz * v], h = (u1 - u0) / 2; areas.push({ cls: 'plaza', rings: [[...at(-h, w / 2), ...at(h, w / 2), ...at(h, v0 + 3), ...at(-h, v0 + 3)]] });
 }
+// Streets measured in site photos: their levels replace the elevation model, which still contains the houses beside them.
+const paved = (region.streets ?? []).map(s => ({ ...s, file: path.join(outDir, 'photo', `${s.model}.json`) })).filter(s => fs.existsSync(s.file)).map(s => ({ ...s, ...(JSON.parse(fs.readFileSync(s.file, 'utf8')) as { floors: number[][]; solids: { ring: number[]; y: number; h: number }[]; under: number[][]; area: number[]; lampLines: number[] }) }));
+for (const s of paved) {
+  for (const [x, z, y, k] of s.under) { const i = Math.round((z + H) / TC) * TN + Math.round((x + H) / TC); ground[i] += (y - ground[i]) * k; }
+  for (const name of s.fronts ?? []) {
+    const d = drafts.find(o => o.name === name && o.look && !o.part); if (!d) continue;
+    const q = bounds(d.rings[0]), x = (q.x0 + q.x1) / 2, f = s.floors.find(o => x >= o[0] && x <= o[2] && q.z1 >= o[1] && q.z1 <= o[3]); if (!f) continue;
+    const slope = (f[5] - f[4]) / (f[2] - f[0]); d.street = { nx: 0, nz: 1, x, z: q.z1, y: f[4] + slope * (x - f[0]), slope: -slope, shops: [] };
+  }
+}
 // Grading may shift the abutments slightly: tilt each deck to meet them again.
 for (const c of chains) {
   const n = c.ys.length, a = groundAt(c.pts[0], c.pts[1]) - c.ys[0], b = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]) - c.ys[n - 1], lim = (v: number) => Math.max(-1.5, Math.min(1.5, v));
@@ -343,6 +353,7 @@ for (let i = 0; i < lamps.length; i += 2) for (let pass = 0; pass < 2; pass++) f
   const dx = r.pts[k + 2] - r.pts[k], dz = r.pts[k + 3] - r.pts[k + 1], l = Math.hypot(dx, dz) || 1, ux = q.d > 0.01 ? (lamps[i] - q.x) / q.d : -dz / l, uz = q.d > 0.01 ? (lamps[i + 1] - q.z) / q.d : dx / l;
   lamps[i] = q.x + ux * out; lamps[i + 1] = q.z + uz * out; if (!pass) lampsMoved++;
 }
+for (const s of paved) for (let i = 0; i < lamps.length; i += 2) if (lamps[i] > s.area[0] && lamps[i] < s.area[2] && lamps[i + 1] > s.area[1] && lamps[i + 1] < s.area[3]) lamps[i + 1] = s.lampLines.reduce((a, b) => (Math.abs(b - lamps[i + 1]) < Math.abs(a - lamps[i + 1]) ? b : a));
 const forest: number[] = [], planted: number[] = treeNodes.slice();
 const STEP = 5.5;
 for (let z = -H; z < H; z += STEP) for (let x = -H; x < H; x += STEP) {
@@ -362,6 +373,8 @@ for (const r of surface) if (['secondary', 'tertiary', 'residential', 'primary']
     carry -= L;
   }
 }
+// Photographed streets bring their own trees.
+for (const s of paved) { for (const l of [forest, planted]) for (let i = l.length - 2; i >= 0; i -= 2) if (l[i] > s.area[0] && l[i] < s.area[2] && l[i + 1] > s.area[1] && l[i + 1] < s.area[3]) l.splice(i, 2); }
 
 // ---------------------------------------------------------------- chunks
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -383,6 +396,12 @@ const heightSources: Record<string, number> = {};
 for (const { cx, cz, area: _a, ...b } of drafts) {
   if (!b.part) heightSources[b.hs] = (heightSources[b.hs] ?? 0) + 1;
   at(cx, cz).buildings.push({ ...b, rings: b.rings.map(r => r.map(r2)), h: r2(b.h), gMin: r2(b.gMin), gMean: r2(b.gMean) });
+}
+for (const s of paved) {
+  const [x0, z0, x1, z1] = s.area; (at((x0 + x1) / 2, (z0 + z1) / 2).models ??= []).push(s.model);
+  for (const f of s.floors) (at((f[0] + f[2]) / 2, (f[1] + f[3]) / 2).floors ??= []).push(f);
+  // Hedges, walls and posts block the way but are drawn by the model.
+  s.solids.forEach((o, i) => at(o.ring[0], o.ring[1]).buildings.push({ id: `${s.model}~${i}`, src: 'osm', kind: 'other', rings: [o.ring], h: o.h, minH: 0, levels: 1, hs: 'est-default', gMin: o.y, gMean: o.y, hidden: true }));
 }
 for (const { layer: _l, tunnel: _t, nodes: _n, id: _i, ...r } of surface) { const o: Road = { ...r, w: r2(r.w), pts: r.pts.map(r2) }; spread(r.pts, r.w + 4, c => c.roads.push(o)); }
 for (const a of areas) { const o: Area = { cls: a.cls, rings: a.rings.map(r => r.map(r2)) }; spread(a.rings[0], 1, c => c.areas.push(o)); }

@@ -18,6 +18,8 @@ export interface Region {
   complexes?: { match: string; name: string; wall: string; stone: string; terraces?: boolean; attics?: boolean }[];
   /** Buildings with photographed walls: model in public/world/<id>/photo, and the slope of the forecourt seen in the photos (metres per metre, eastwards). */
   photos?: { building: string; model: string; slope: number }[];
+  /** Street stretches rebuilt from site photos: model in public/world/<id>/photo; fronts: buildings whose shops open onto its forecourt, with the forecourt level at the wall's middle taken from the model. */
+  streets?: { model: string; fronts?: string[] }[];
   landmarks?: { name: string; lat: number; lon: number }[];
 }
 

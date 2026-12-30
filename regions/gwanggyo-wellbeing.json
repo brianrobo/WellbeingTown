@@ -14,5 +14,6 @@
     { "match": "^83\\d\\d$", "name": "호반가든하임", "wall": "#e8d9b0", "stone": "#a39b8e", "terraces": true, "attics": true }
   ],
   "photos": [{ "building": "8304", "model": "8304", "slope": 0.02 }],
+  "streets": [{ "model": "wellbeing-ro", "fronts": ["8303"] }],
   "landmarks": [{ "name": "웰빙타운로 20 (광교웰빙타운호반가든하임)", "lat": 37.3055308, "lon": 127.0481165 }]
 }

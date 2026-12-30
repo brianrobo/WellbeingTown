@@ -108,3 +108,15 @@ test('the photographed building has a sound mesh and columns that block the way'
   // Photo phones, faces and originals must stay private.
   assert.match(fs.readFileSync('.gitignore', 'utf8'), /^photos\/$/m);
 });
+
+test('the photographed street can be walked: kerb, steps and hedge behave like the real ones', () => {
+  const dir = 'public/world/gwanggyo-wellbeing', m = JSON.parse(fs.readFileSync(`${dir}/photo/wellbeing-ro.json`, 'utf8')), n = m.position.length / 3;
+  assert.equal(m.normal.length, n * 3); assert.equal(m.uv.length, n * 2); assert.ok(m.index.every((i: number) => i >= 0 && i < n) && m.split < m.index.length); assert.ok(m.uv.every((v: number) => v >= 0 && v <= 1));
+  const c: ChunkData = JSON.parse(fs.readFileSync(`${dir}/chunks/5_5.json`, 'utf8')), p = new WorldPhysics(1250, 250, 5);
+  p.add('5_5', c.cx, c.cz, c.heights.map(v => v / 100), c.buildings, c.decks, c.floors); assert.deepEqual(c.models, ['wellbeing-ro']);
+  const y = (x: number, z: number) => p.floor(x, z, 77.4)!;
+  near(y(150, 117) - y(150, 122), 0.15, 0.001); assert.ok(y(150, 117) - y(150, 112) > 0.5, 'the forecourt lies below the pavement');
+  // Nowhere does the terrain show through, and no single step is higher than a stair.
+  for (let x = 91; x < 209; x += 0.5) for (let z = 108.5; z < 137; z += 0.25) if ((x < 177.5 || z > 116) && [0, 0.25].every(d => !p.blocked(x, z + d, 77.4, 0.05))) { const t = p.terrain(x, z)!; assert.ok(y(x, z) - t > 0.005, `terrain at ${x}, ${z}`); assert.ok(Math.abs(y(x, z + 0.25) - y(x, z)) < 0.2, `step at ${x}, ${z}`); }
+  assert.equal(p.blocked(130, 118.7, y(130, 118.7), 0.3), true); assert.equal(p.blocked(130, 117, y(130, 117), 0.3), false); assert.equal(p.blocked(130, 122, y(130, 122), 0.3), false);
+});

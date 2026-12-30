@@ -46,6 +46,8 @@ export interface ChunkData {
   treesForest: number[]; treesPlanted: number[]; lamps: number[]; crossings: number[];
   /** Direction of each lamp arm in degrees, and lamps (own and neighbouring) that light this chunk. */
   lampDirs: number[]; glow: number[];
+  /** Ready-made ground models from site photos, and the level surfaces they add: [x0, z0, x1, z1, height at x0, height at x1]. */
+  models?: string[]; floors?: number[][];
 }
 export interface Place { name: string; type: string; x: number; z: number }
 export interface Manifest {

@@ -36,7 +36,7 @@ export function setupPlaces(world: Manifest, numbered: Target[], go: (t: Target)
   input.oninput = show; show();
 }
 export function setupLegend() {
-  const rows: [number, string][] = [[PHOTO_HEX, '실제: 현장에서 찍은 외벽 사진'], ...(Object.keys(LEGEND) as HeightSource[]).map((k): [number, string] => [SOURCE_HEX[k], LEGEND[k]])];
+  const rows: [number, string][] = [[PHOTO_HEX, '실제: 현장에서 찍은 외벽·길 사진'], ...(Object.keys(LEGEND) as HeightSource[]).map((k): [number, string] => [SOURCE_HEX[k], LEGEND[k]])];
   $('legend').replaceChildren(...rows.map(([hex, text]) => {
     const li = document.createElement('li'), i = document.createElement('i'); i.style.background = `#${hex.toString(16).padStart(6, '0')}`; li.append(i, text); return li;
   }));

@@ -8,7 +8,7 @@ import { bounds, closestOnSegment, inPolygon } from '../geo/polygon.ts';
 import { sampleGrid } from '../terrain/heightfield.ts';
 
 interface Collider { rings: number[][]; x0: number; z0: number; x1: number; z1: number; bottom: number; top: number }
-interface Patch { heights: ArrayLike<number>; n: number; x0: number; z0: number; colliders: Collider[]; decks: Deck[] }
+interface Patch { heights: ArrayLike<number>; n: number; x0: number; z0: number; colliders: Collider[]; decks: Deck[]; floors: number[][] }
 export interface Body { x: number; y: number; z: number }
 
 export class WorldPhysics {
@@ -16,10 +16,10 @@ export class WorldPhysics {
   private half: number; private size: number; private cell: number;
   constructor(half: number, size: number, cell: number) { this.half = half; this.size = size; this.cell = cell; }
 
-  add(key: string, cx: number, cz: number, heights: ArrayLike<number>, buildings: Building[], decks: Deck[]) {
+  add(key: string, cx: number, cz: number, heights: ArrayLike<number>, buildings: Building[], decks: Deck[], floors: number[][] = []) {
     const colliders = buildings.filter(b => !b.part && b.kind !== 'roof' && b.minH < 2.2)
       .map(b => ({ rings: b.rings, ...bounds(b.rings[0]), bottom: b.gMin - 2, top: b.gMean + b.h }));
-    this.patches.set(key, { heights, n: Math.round(this.size / this.cell) + 1, x0: cx * this.size - this.half, z0: cz * this.size - this.half, colliders, decks });
+    this.patches.set(key, { heights, n: Math.round(this.size / this.cell) + 1, x0: cx * this.size - this.half, z0: cz * this.size - this.half, colliders, decks, floors });
   }
   remove(key: string) { this.patches.delete(key); }
   private key(x: number, z: number) {
@@ -40,6 +40,7 @@ export class WorldPhysics {
     let g = this.terrain(x, z);
     if (g === null) return null;
     for (const p of this.near(x, z)) {
+      for (const [x0, z0, x1, z1, a, b] of p.floors) if (x >= x0 && x <= x1 && z >= z0 && z <= z1) { const h = a + ((b - a) * (x - x0)) / (x1 - x0); if (h > g && y >= h - 0.9) g = h; }
       for (const d of p.decks) for (let k = 0; k + 5 < d.pts.length; k += 3) {
         const q = closestOnSegment(x, z, d.pts[k], d.pts[k + 2], d.pts[k + 3], d.pts[k + 5]);
         if (q.d > d.w / 2) continue;

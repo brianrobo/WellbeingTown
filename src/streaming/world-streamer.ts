@@ -119,6 +119,7 @@ export class WorldStreamer {
       const mesh = new THREE.Mesh(g, this.facades.normal[b.facade]); mesh.userData.facade = b.facade; mesh.castShadow = mesh.receiveShadow = true; c.buildings.push(mesh); group.add(mesh);
     }
     for (const b of data.buildings) if (b.photo) this.photos.place(b.photo, group, () => this.chunks.get(c.key) === c).catch(e => { this.errors.push(`photo ${b.photo}: ${(e as Error).message}`); console.error('photo', b.photo, e); });
+    for (const id of data.models ?? []) { const [ox, oz] = this.origin(c); this.photos.place(id, group, () => this.chunks.get(c.key) === c, data.glow.map((v, i) => v / 10 + (i % 2 ? oz : ox))).catch(e => { this.errors.push(`photo ${id}: ${(e as Error).message}`); console.error('photo', id, e); }); }
     if (m.markings) { c.marks = new THREE.Mesh(toGeometry(m.markings), this.markMaterial); c.marks.receiveShadow = true; c.marks.visible = m.size > this.options.farTexture; group.add(c.marks); }
     if (m.decks) { const d = new THREE.Mesh(toGeometry(m.decks), this.deckMaterial); d.castShadow = d.receiveShadow = true; group.add(d); }
     if (m.labels) {
@@ -129,7 +130,7 @@ export class WorldStreamer {
     for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
     this.chunks.set(c.key, c);
     this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < 90);
-    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks);
+    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks, data.floors);
     group.traverse(o => { o.matrixAutoUpdate = false; });
     this.scene.add(group); this.standIns.get(c.key)!.visible = false;
   }
