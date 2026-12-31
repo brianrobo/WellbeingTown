@@ -1,5 +1,6 @@
 /** Instanced trees and street lamps. Tree positions are procedural unless mapped in OSM. */
 import * as THREE from 'three';
+import { leafMaterial, leafyTrees } from './foliage.ts';
 import { surface, weatherproof } from './surface.ts';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
@@ -42,6 +43,9 @@ export const TREES = {
   bare: { near: twigs(3), far: twigs(2) },
   shrub: { near: paint(blob(0.62, 0.42, 0, 0, 1, 0.8), 0x5f6b3a, 0.5), far: paint(blob(0.62, 0.42, 0, 0, 0, 0.8), 0x5f6b3a, 0.5) },
 };
+/** Leafy versions of the near trees and their material, made on first use: the low setting never needs them. */
+let leafy: { trees: ReturnType<typeof leafyTrees>; material: THREE.Material } | null = null;
+export const leaves = () => leafy ??= { trees: leafyTrees(limb), material: leafMaterial() };
 export const treeMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'tree');
 
 const LAMP_H = 7.5;
@@ -53,16 +57,18 @@ export const lampHeadMaterial = new THREE.MeshLambertMaterial({ color: 0xe8e4d8,
 
 /** xy: flat decimetre pairs relative to (ox,oz). share < 1 thins the set evenly. */
 export function instances(geo: THREE.BufferGeometry, mat: THREE.Material, xy: number[], ox: number, oz: number, y: (x: number, z: number) => number,
-  opt: { share?: number; vary?: boolean; scale?: number; angle?: number[]; pick?: (i: number) => boolean } = {}) {
+  opt: { share?: number; vary?: boolean; tint?: boolean; scale?: number; low?: number[]; angle?: number[]; pick?: (i: number) => boolean; tone?: [number, number, number] } = {}) {
   const at: number[] = [];
   for (let i = 0; i < xy.length / 2; i++) { if (opt.pick && !opt.pick(i)) continue; if (opt.share !== undefined && ((i * 0.61803) % 1) >= opt.share) continue; at.push(i); }
   if (!at.length) return null;
-  const m = new THREE.InstancedMesh(geo, mat, at.length), o = new THREE.Object3D();
+  const m = new THREE.InstancedMesh(geo, mat, at.length), o = new THREE.Object3D(), tone = new THREE.Color();
   at.forEach((i, k) => {
     const x = ox + xy[2 * i] / 10, z = oz + xy[2 * i + 1] / 10, r = (Math.sin(i * 12.9898 + ox) * 43758.5453) % 1, v = Math.abs(r);
     o.position.set(x, y(x, z), z); o.rotation.y = opt.angle ? (opt.angle[i] * Math.PI) / 180 : v * 6.283;
-    const s = (opt.scale ?? 1) * (opt.vary ? 0.75 + v * 0.7 : 1); o.scale.set(s, s * (opt.vary ? 0.9 + ((v * 7) % 1) * 0.35 : 1), s);
+    const s = (opt.scale ?? 1) * (opt.low?.[i] ? 0.55 : 1) * (opt.vary ? 0.75 + v * 0.7 : 1); o.scale.set(s, s * (opt.vary ? 0.9 + ((v * 7) % 1) * 0.35 : 1), s);
     o.updateMatrix(); m.setMatrixAt(k, o.matrix);
+    // No two trees are quite the same green.
+    if (opt.tint) { const g = 0.84 + ((v * 13) % 1) * 0.3, [tr, tg, tb] = opt.tone ?? [1, 1, 1]; m.setColorAt(k, tone.setRGB(g * (0.93 + ((v * 29) % 1) * 0.2) * tr, g * tg, g * (0.88 + ((v * 17) % 1) * 0.16) * tb)); }
   });
   m.computeBoundingSphere();
   return m;

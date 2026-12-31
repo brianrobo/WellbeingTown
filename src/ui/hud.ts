@@ -4,7 +4,7 @@ import { SOURCE_HEX } from '../buildings/generator.ts';
 import { PHOTO_HEX } from '../buildings/photo.ts';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const LEGEND: Record<HeightSource, string> = { 'osm-height': '실제: OSM 높이 태그', 'osm-levels': '실제 층수로 계산 (층당 3m)', overture: 'Overture 높이/층수', published: '공개 기사에 나온 층수', 'est-neighbour': '추정: 주변 아파트 층수', 'est-default': '추정: 건물 유형별 기본값' };
+const LEGEND: Record<HeightSource, string> = { 'osm-height': '실제: OSM 높이 태그', 'osm-levels': '실제 층수로 계산 (층당 3m)', overture: 'Overture 높이/층수', published: '공개 기사에 나온 층수', register: '실제: 건축물대장', counted: '실제: 현장에서 센 층수', 'est-neighbour': '추정: 주변 아파트 층수', 'est-default': '추정: 건물 유형별 기본값' };
 export interface Target { name: string; x: number; z: number }
 
 /** Name of the closest named road, or null when none is within reach. */
@@ -40,6 +40,8 @@ export function setupLegend(world: Manifest) {
   $('legend').replaceChildren(...rows.map(([hex, text]) => {
     const li = document.createElement('li'), i = document.createElement('i'); i.style.background = `#${hex.toString(16).padStart(6, '0')}`; li.append(i, text); return li;
   }));
+  // What the colours above cannot show: everything invented that is not a building.
+  for (const text of ['단지가 아닌 건물의 색과 창 모양은 모두 추정입니다.', '주황색 차와 덤불, 그리고 나무, 화단, 주차 칸, 교차로 신호등과 횡단보도는 추정입니다. 신호등 3곳과 버스 정류장, 가로등, 전봇대, 벤치의 위치만 지도에 있습니다.']) { const li = document.createElement('li'); li.textContent = text; $('legend').append(li); }
   const named = (b: string) => (world.looks ?? []).filter(l => l.basis === b).map(l => l.name).join(', ');
   for (const [b, text] of [['photo', '외벽 색·모양을 현장 사진에서 본 단지(창 배치는 추정)'], ['guess', '외벽 색·모양이 모두 추정인 단지']]) if (named(b)) { const li = document.createElement('li'); li.textContent = `${text}: ${named(b)}`; $('legend').append(li); }
 }

@@ -4,7 +4,8 @@
  */
 import earcut from 'earcut';
 import type { Building, HeightSource, Prop } from '../geo/types.ts';
-import { eachEdge, FACADES, SHOP, Buf, hash, isGable, reverse, srgb, TILE, type Facade, type RGB } from './shape.ts';
+import { eachEdge, FACADES, SHOP, Buf, hash, isGable, reverse, srgb, TILE, wallTone, type Facade, type RGB } from './shape.ts';
+import { buildCommon } from './common.ts';
 import { buildTerrace } from './terrace.ts';
 import { buildTower } from './tower.ts';
 import { buildVilla } from './villa.ts';
@@ -14,12 +15,8 @@ import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../ge
 export interface BuildingArrays { facade: Facade; position: Float32Array; normal: Float32Array; uv: Float32Array; color: Float32Array; srcColor: Float32Array; index: Uint32Array }
 export interface LabelQuads { position: Float32Array; normal: Float32Array; uv: Float32Array; index: Uint32Array; atlas: ImageBitmap }
 
-export const SOURCE_HEX: Record<HeightSource, number> = { 'osm-height': 0x2fa36b, 'osm-levels': 0x58a7e0, overture: 0x8a6fd1, published: 0x3fb7b0, 'est-neighbour': 0xe8b23a, 'est-default': 0xdd6b4d };
+export const SOURCE_HEX: Record<HeightSource, number> = { 'osm-height': 0x2fa36b, 'osm-levels': 0x58a7e0, overture: 0x8a6fd1, published: 0x3fb7b0, register: 0x2f8f9e, counted: 0xc56fb0, 'est-neighbour': 0xe8b23a, 'est-default': 0xdd6b4d };
 const SOURCE = Object.fromEntries(Object.entries(SOURCE_HEX).map(([k, v]) => [k, srgb(v)])) as Record<HeightSource, RGB>;
-const PALETTE: Record<string, number[]> = {
-  apartment: [0xefe9dd, 0xe9e2d3, 0xf1eee8, 0xe4dccd], house: [0xe3d6c2, 0xc99f82, 0xd8d3c8, 0xb98a6d], commercial: [0xd5d8da, 0xc8c2b8, 0xe0ddd6],
-  civic: [0xd9c7ae, 0xcfc9be, 0xc6a78c], other: [0xd6d0c4, 0xc9c4ba, 0xdcd3c3], roof: [0xb8bdc2],
-};
 /** Buildings of one numbered complex (8701, 8702, ...) share a colour. */
 const colourKey = (b: Building) => (/^\d{3,4}$/.test(b.name ?? '') ? b.name!.slice(0, -2) : b.id);
 
@@ -27,7 +24,7 @@ export function buildBuildings(list: Building[], props: Prop[] = [], ground: (x:
   const bufs = Object.fromEntries(FACADES.map(f => [f, new Buf()])) as Record<Facade, Buf>;
   for (const b of list) {
     if (b.hidden || b.photo) continue;
-    const pal = PALETTE[b.kind], tint = srgb(b.look?.wall ?? pal[hash(colourKey(b)) % pal.length]), src = SOURCE[b.hs];
+    const tint = srgb(b.look?.wall ?? wallTone(b)), src = SOURCE[b.hs];
     const roofTint = b.kind === 'house' ? srgb([0x7b5a49, 0x5d6468, 0x6f7a5c][hash(b.id) % 3]) : srgb(b.kind === 'apartment' ? 0x9aa08f : 0xa7a59f);
     const top = b.gMean + b.h, bottom = b.minH > 0 ? b.gMean + b.minH : b.gMin - 1.5;
     const storey = Math.max(2.4, (b.h - b.minH) / Math.max(1, b.levels - Math.round(b.minH / 3)));
@@ -36,7 +33,9 @@ export function buildBuildings(list: Building[], props: Prop[] = [], ground: (x:
     const high = b.h - b.minH > 7 && !b.part && b.kind !== 'house', deck = high ? top - 0.9 : top, accent = srgb([0xb9a58c, 0x8e9aa3, 0xa8907f, 0x9aa28f][hash(colourKey(b)) >> 3 & 3]);
     const mixed = (k: number): RGB => [0, 1, 2].map(i => tint[i] * (1 - k) + accent[i] * k) as RGB, low = mixed(0.75), gable = mixed(0.3);
     if (b.look?.type === 'villa') { buildVilla(bufs, b, rings, src); roof(bufs.plain, rings, top - 1.25, roofTint, src); continue; }
-    if (b.look?.type === 'terrace') buildTerrace(bufs, b, rings, src);
+    // Stand-ins far away carry no map id and keep the plain volume.
+    if (!b.look && !b.part && b.id.includes('/') && b.kind !== 'roof' && b.kind !== 'apartment') { if (buildCommon(bufs, b, rings, src)) continue; }
+    else if (b.look?.type === 'terrace') buildTerrace(bufs, b, rings, src);
     else if (b.look?.type === 'tower' && b.h - b.minH > 7) buildTower(bufs, b, rings, src);
     else if (b.kind !== 'roof') for (const r of rings) eachEdge(r, (ax, az, bx, bz, L) => {
       // Gable ends of slab blocks are blank walls in Korean apartment blocks.

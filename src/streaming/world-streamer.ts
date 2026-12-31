@@ -1,6 +1,6 @@
 /** Keeps detailed chunks around the player and low-detail stand-ins everywhere else. */
 import * as THREE from 'three';
-import type { ChunkData, Manifest } from '../geo/types.ts';
+import type { Building, ChunkData, Manifest } from '../geo/types.ts';
 import type { MeshArrays } from '../terrain/terrain-mesh.ts';
 import { buildTerrain } from '../terrain/terrain-mesh.ts';
 import { sampleGrid } from '../terrain/heightfield.ts';
@@ -9,10 +9,12 @@ import type { FacadeMaterials } from '../buildings/facades.ts';
 import type { WorldPhysics } from '../physics/world-physics.ts';
 import { PhotoModels } from '../buildings/photo.ts';
 import { weatherproof } from '../environment/surface.ts';
-import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, treeMaterial } from '../environment/vegetation.ts';
+import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, leaves, treeMaterial } from '../environment/vegetation.ts';
+import { CAR, carRing, parkedCars } from '../environment/cars.ts';
+import { streetThings, thingRing } from '../environment/street-things.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
-export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number }
+export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
 interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; marks: THREE.Mesh | null; buildings: THREE.Mesh[] }
 type Loaded = Extract<Response, { type: 'loaded' }>;
 
@@ -28,12 +30,15 @@ export function toGeometry(a: MeshArrays | { position: Float32Array; normal: Flo
 
 export class WorldStreamer {
   readonly chunks = new Map<string, Chunk>();
-  readonly photos: PhotoModels; sourceView = false; errors: string[] = [];
+  readonly photos: PhotoModels; sourceView = false; winter = false; errors: string[] = [];
   private workers: Worker[]; private pending = new Set<string>(); private inbox: Response[] = []; private standIns = new Map<string, THREE.Group>();
   private deckMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'land');
   private markMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }), 'mark');
   private tiles = new Map<string, THREE.MeshLambertMaterial>();
   private x = 0; private z = 0;
+  private invented = new THREE.MeshLambertMaterial({ color: SOURCE_HEX['est-default'] }); private leafSource: THREE.MeshLambertMaterial | null = null;
+  /** Same cut-out leaves in one colour. */
+  private inventedLeaf() { return this.leafSource ??= new THREE.MeshLambertMaterial({ color: SOURCE_HEX['est-default'], map: (leaves().material as THREE.MeshLambertMaterial).map, alphaTest: 0.42, side: THREE.DoubleSide }); }
   private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
   constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
     this.scene = scene; this.world = world; this.url = url; this.physics = physics; this.facades = facades; this.options = options; this.photos = new PhotoModels(url);
@@ -44,7 +49,7 @@ export class WorldStreamer {
     });
     for (const id of world.paving ?? []) {
       const m = weatherproof(new THREE.MeshLambertMaterial({ color: 0x8a7a70 }), 'paving'); this.tiles.set(id, m);
-      new THREE.TextureLoader().load(`${url}/photo/pave-${id}.webp`, t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; m.map = t; m.color.set(0xffffff); m.needsUpdate = true; }, undefined, () => { this.errors.push(`paving ${id}`); console.error('paving', id); });
+      new THREE.TextureLoader().load(`${url}/photo/pave-${id}.webp`, t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; m.map = t; m.color.set(0xffffff); this.tintHedges(); m.needsUpdate = true; }, undefined, () => { this.errors.push(`paving ${id}`); console.error('paving', id); });
     }
     this.buildStandIns();
   }
@@ -55,7 +60,7 @@ export class WorldStreamer {
   private buildStandIns() {
     const { base, halfExtent: H, chunkSize: S, skyline } = this.world, bn = Math.round((2 * H) / base.cell) + 1, per = S / base.cell;
     const cn = Math.round((2 * H) / 25), cv = document.createElement('canvas'); cv.width = cv.height = cn;
-    const ctx = cv.getContext('2d')!, tone = ['#7f8c5e', '#8f9a78', '#76924e', '#46592f'];
+    const ctx = cv.getContext('2d')!, tone = ['#7f8b56', '#78884f', '#76924e', '#46592f'];
     for (let i = 0; i < cn * cn; i++) { ctx.fillStyle = tone[+this.world.cover[i]]; ctx.fillRect(i % cn, Math.floor(i / cn), 1, 1); }
     const map = new THREE.CanvasTexture(cv); map.flipY = false; map.colorSpace = THREE.SRGBColorSpace;
     const land = weatherproof(new THREE.MeshLambertMaterial({ map }), 'land');
@@ -86,7 +91,7 @@ export class WorldStreamer {
         if (d > o.view + 120) { this.unload(c); continue; }
         const size = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
         if (size !== c.asked) { c.asked = size; this.send(key, { type: 'ground', key, ground: size }); }
-        const near = d < 90 || (c.treesNear && d < 130);
+        const near = d < o.treesNear || (c.treesNear && d < o.treesNear + 40);
         if (near !== c.treesNear) this.plant(c, near);
       } else if (d <= o.view && !this.pending.has(key)) want.push({ key, d });
     }
@@ -133,10 +138,14 @@ export class WorldStreamer {
       group.add(new THREE.Mesh(toGeometry(m.labels), new THREE.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })));
     }
     const [ox, oz] = this.origin(c), y = this.heightIn(c);
-    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
+    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs, low: data.lampLow }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
+    const cars = data.cars ?? []; if (cars.length) group.add(...parkedCars(cars, ox, oz, y));
+    const things = data.things ?? []; if (things.length) group.add(...streetThings(things, ox, oz, y));
     this.chunks.set(c.key, c);
-    this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < 90);
-    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks, data.floors, data.walks);
+    this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < this.options.treesNear);
+    const parked = Array.from({ length: cars.length / 4 }, (_, i): Building => { const x = ox + cars[4 * i] / 10, z = oz + cars[4 * i + 1] / 10, g = y(x, z); return { id: `car~${c.key}~${i}`, src: 'osm', kind: 'other', rings: [carRing(x, z, cars[4 * i + 2])], h: CAR.height, minH: 0, levels: 1, hs: 'est-default', gMin: g, gMean: g }; });
+    for (let i = 0; i < things.length; i += 4) { const x = ox + things[i + 1] / 10, z = oz + things[i + 2] / 10, ring = thingRing(things[i], x, z, things[i + 3]), g = y(x, z); if (ring) parked.push({ id: `thing~${c.key}~${i}`, src: 'osm', kind: 'other', rings: [ring], h: 2.5, minH: 0, levels: 1, hs: 'est-default', gMin: g, gMean: g }); }
+    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings.concat(parked), data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
     this.scene.add(group); this.standIns.get(c.key)!.visible = false;
   }
@@ -148,21 +157,30 @@ export class WorldStreamer {
   private plant(c: Chunk, near: boolean) {
     for (const t of c.trees) { c.group.remove(t); (t as THREE.InstancedMesh).dispose(); }
     const [ox, oz] = this.origin(c), y = this.heightIn(c), lod = near ? 'near' : 'far', share = this.options.trees;
+    const leafy = near && this.options.leafy ? leaves() : null, L = leafy?.trees;
+    // In winter broad-leaved trees are bare (far away: grey-brown crowns) and bushes turn brown; pines stay green.
+    const W = this.winter, bare: [number, number, number] = [1.5, 0.66, 2], dry: [number, number, number] = [1.38, 0.78, 0.85];
+    const wild = W && near ? TREES.bare : TREES.broad, street = near && W ? TREES.bare : TREES.broad, tone = W && !near ? bare : undefined;
     c.trees = ([
-      [TREES.broad, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0], [TREES.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0],
-      [TREES.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0], [TREES.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0],
-      [TREES.bare, c.data.treesBare ?? [], 1, () => true], [TREES.pine, c.data.treesPine ?? [], 1.05, () => true], [TREES.shrub, c.data.shrubs ?? [], 1, () => true],
-    ] as const).flatMap(([t, xy, scale, pick]) => { const m = instances(t[lod], treeMaterial, xy, ox, oz, y, { share, vary: true, scale, pick }); return m ? [m] : []; });
+      [wild, W ? L?.wildBare : L?.wild, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0, tone], [TREES.pine, L?.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0, undefined],
+      [street, W ? L?.broadBare : L?.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0, tone], [TREES.pine, L?.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0, undefined],
+      [W ? TREES.bare : TREES.broad, W ? L?.broadBare : L?.broad, c.data.treesBare ?? [], W ? 1 : 0.85, () => true, undefined], [TREES.pine, L?.pine, c.data.treesPine ?? [], 1.05, () => true, undefined], [TREES.shrub, L?.shrub, c.data.shrubs ?? [], 1, () => true, W ? dry : undefined, 'bushes'],
+    ] as const).flatMap(([t, leaf, xy, scale, pick, hue, name]) => { const m = instances(leaf ?? t[lod], leaf ? leafy!.material : treeMaterial, xy, ox, oz, y, { share, vary: true, tint: true, scale, pick, tone: hue as [number, number, number] | undefined }); if (m && name) m.name = name; return m ? [m] : []; });
     for (const t of c.trees) { t.castShadow = near; t.matrixAutoUpdate = false; c.group.add(t); }
-    c.treesNear = near;
+    c.treesNear = near; if (this.sourceView) this.paintSource(c);
   }
   private paintSource(c: Chunk) {
+    // Parked cars and bushes are invented: plain orange in the source view.
+    c.group.traverse(o => { if (!(o instanceof THREE.InstancedMesh) || !/^(cars|bushes)$/.test(o.name)) return; const u = o.userData; u.colour ??= o.instanceColor; u.material ??= o.material; o.instanceColor = this.sourceView ? null : u.colour; o.material = this.sourceView ? (u.material.alphaTest ? this.inventedLeaf() : this.invented) : u.material; });
     for (const m of c.buildings) { const u = m.geometry.userData; m.geometry.setAttribute('color', this.sourceView ? u.src : u.color); m.material = this.sourceView ? this.facades.source : this.facades.normal[m.userData.facade as keyof FacadeMaterials['normal']]; }
   }
   setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c);
     // Pavements and squares repeat a pattern at estimated places.
-    for (const m of this.tiles.values()) { m.userData.map ??= m.map; m.map = on ? null : m.userData.map; m.color.set(on ? SOURCE_HEX['est-default'] : m.map ? 0xffffff : 0x8a7a70); m.needsUpdate = true; } this.photos.setSourceView(on); }
-  setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
+    for (const m of this.tiles.values()) { m.userData.map ??= m.map; m.map = on ? null : m.userData.map; m.color.set(on ? SOURCE_HEX['est-default'] : m.map ? 0xffffff : 0x8a7a70); m.needsUpdate = true; } this.tintHedges(); this.photos.setSourceView(on); }
+  setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees || o.leafy !== this.options.leafy; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
+  /** The hedge texture was photographed in winter; in the green season it gets the colour of leaves. */
+  private tintHedges() { const m = this.tiles.get('hedge'); if (m && !this.sourceView && m.map) m.color.set(this.winter ? 0xffffff : 0x9fe070); }
+  setWinter(on: boolean) { if (on === this.winter) return; this.winter = on; this.tintHedges(); for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
   private unload(c: Chunk) {
     this.scene.remove(c.group); (c.group.userData.glow as THREE.Texture).dispose();
     for (const t of c.trees) (t as THREE.InstancedMesh).dispose();

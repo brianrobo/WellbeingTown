@@ -3,7 +3,7 @@ import type { MapData } from '../geo/types.ts';
 import { $ } from './hud.ts';
 
 const VEHICLE = /^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|living_street|service)/;
-const FILL: Record<string, string> = { wood: '#a9c79a', water: '#8fbcd6', park: '#c3dfa9', pitch: '#a5d2b4', residential: '#e6e3dd', campus: '#efe8cf', parking: '#dfdedb', grass: '#cfe3b5', farmland: '#e9e4c8', commercial: '#e6dfe2' };
+const FILL: Record<string, string> = { wood: '#a9c79a', water: '#8fbcd6', park: '#c3dfa9', pitch: '#a5d2b4', residential: '#e6e3dd', campus: '#efe8cf', university: '#efe8cf', parking: '#dfdedb', grass: '#cfe3b5', farmland: '#e9e4c8', commercial: '#e6dfe2' };
 export interface Marker { x: number; z: number; colour: string; label?: string }
 
 export class WorldMap {

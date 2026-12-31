@@ -18,22 +18,25 @@
 <section id="menu" hidden>
   <label>시간 <output id="hour-out"></output><input id="hour" type="range" min="0" max="24" step="0.1" /></label>
   <div class="row" id="presets"><button data-h="7">아침</button><button data-h="13">낮</button><button data-h="19.2">해질녘</button><button data-h="22">밤</button></div>
+  <div>계절<div class="row two" id="season"><button data-s="green">봄·여름</button><button data-s="winter">겨울</button></div></div>
   <div>날씨<div class="row five" id="weather"><button data-w="clear">맑음</button><button data-w="cloudy">흐림</button><button data-w="rain">비</button><button data-w="snow">눈</button><button data-w="fog">안개</button></div></div>
   <label>장소 이동<input id="search" type="search" placeholder="이름 검색 (예: 열림공원, 8703)" autocomplete="off" /></label>
   <ul id="places"></ul>
   <label>그래픽<select id="quality"><option value="low">낮음 (폰·태블릿)</option><option value="medium">보통</option><option value="high">높음</option></select></label>
   <div class="row three" id="modes"><button data-m="walk">걷기</button><button data-m="bike">자전거</button><button data-m="fly">비행</button></div>
   <div class="row two"><button id="view-btn">1인칭으로</button><button id="open-map">전체 지도</button></div>
+  <button id="info-btn">화면 가운데 건물 정보</button>
   <button id="source">건물 데이터 출처 보기</button>
   <ul id="legend" hidden></ul>
   <button id="full">전체 화면</button>
-  <p id="keys">WASD 이동 · 마우스 시점(화면 클릭) · Shift 달리기 · Space 점프 · B 자전거 · V 시점 전환 · N 전체 지도 · R 실제 거리뷰 · F 비행 · E/Q 상승/하강 · M 메뉴</p>
+  <p id="keys">WASD 이동 · 마우스 시점(화면 클릭) · Shift 달리기 · Space 점프 · B 자전거 · V 시점 전환 · N 전체 지도 · R 실제 거리뷰 · I 건물 정보 · F 비행 · E/Q 상승/하강 · M 메뉴</p>
 </section>
 <div id="stick"><i></i></div>
 <div id="pads">
   <button id="b-run">달리기</button><button id="b-up">점프</button><button id="b-down" hidden>하강</button>
   <button id="b-bike">자전거</button><button id="b-fly">비행</button><button id="b-view">시점</button><button id="b-street">거리뷰</button>
 </div>
+<section id="info" hidden aria-label="건물 정보"><strong id="info-name"></strong><dl id="info-list"></dl><p id="info-note"></p><div class="row two"><button id="info-copy">개선 요청 복사</button><button id="info-close">닫기</button></div></section>
 <section id="map-view" hidden aria-label="전체 지도"><canvas id="big-map"></canvas><p id="map-msg">지도를 불러오는 중</p>
   <button id="map-close">닫기</button><div id="map-zoom"><button id="map-in" aria-label="확대">+</button><button id="map-out" aria-label="축소">−</button></div><button id="map-go" hidden>여기로 이동</button></section>
 <section id="street" hidden aria-label="실제 거리뷰"><div id="pano"></div>

@@ -1,0 +1,6 @@
+{
+  "way/598237319": { "updated": "2026-12-31", "check": "partial", "evidence": ["현장 사진"], "needs": ["북쪽과 동쪽 벽 사진", "사용자 확인"] },
+  "way/598237323": { "updated": "2026-12-31", "check": "partial", "evidence": ["현장 사진(일부)"], "needs": ["정면 전체 사진"] },
+  "way/598238822": { "updated": "2026-12-31", "check": "partial", "evidence": ["현장 사진(일부)"], "needs": ["정면 전체 사진"] },
+  "way/669498387": { "updated": "2027-01-01", "evidence": ["지도 데이터"], "needs": ["정면 사진"] }
+}

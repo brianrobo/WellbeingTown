@@ -1,0 +1,2 @@
+# Git-ignored files a separate work folder needs (photos/ is left out on purpose: private and large).
+data/raw/
