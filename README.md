@@ -165,6 +165,9 @@ npm run check            # 타입 검사와 npm test. npm run build가 먼저 �
 npm test                 # 좌표 변환, 충돌, 지형, 데이터 무결성
 npm run verify:browser   # 개발 서버를 켠 상태에서 Chrome으로 조작, 화면, FPS 확인
 npm run verify:map       # 3D 건물과 OSM 공식 지도 비교 (verify:browser 다음에 실행)
+node scripts/verify/views.ts --only=g82,plaza    # 정해 둔 시점의 화면 저장. 페이지 오류가 있으면 실패 (개발 서버 필요, 다른 주소는 WORLD_URL)
+node scripts/verify/images.ts sheet a.jpg b.jpg  # 이미지를 한 장에 모아 비교. colour는 평균 색 (sharp 필요)
+node scripts/verify/plan.ts                      # 동 번호와 층수를 적은 배치도 (sharp 필요)
 ```
 
 결과 이미지는 `artifacts/`에 저장됩니다. 지도 비교는 좌표, 축척, 방향 처리가 맞는지를 확인하는 것이며, OSM 자체의 측량 오차는 확인하지 못합니다.
