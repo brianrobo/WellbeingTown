@@ -1,5 +1,5 @@
 /** Mesh buffers and edge helpers shared by the building generators. */
-export const FACADES = ['apartment', 'glass', 'low', 'shop', 'plain', 'terrace', 'stone'] as const;
+export const FACADES = ['apartment', 'glass', 'low', 'shop', 'plain', 'terrace', 'tower', 'grid', 'band', 'stone'] as const;
 export type Facade = (typeof FACADES)[number];
 /** Facade textures repeat every 8 bays by 8 storeys. */
 export const TILE = 8;

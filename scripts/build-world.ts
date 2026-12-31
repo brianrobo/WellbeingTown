@@ -6,9 +6,12 @@ import { lineOf, polygonsOf, type OsmElement } from './lib/osm-geometry.ts';
 import { Mask } from './lib/raster.ts';
 import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
 import { SHOP } from '../src/buildings/shape.ts';
+import { arcade } from '../src/buildings/villa.ts';
+import { isSolid, propRing } from '../src/buildings/props.ts';
+import { offsetLine } from '../src/roads/marking-mesh.ts';
 import { sampleGrid } from '../src/terrain/heightfield.ts';
 import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../src/geo/polygon.ts';
-import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, MapData, Place, Road } from '../src/geo/types.ts';
+import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, MapData, Place, Road, Walk } from '../src/geo/types.ts';
 
 const { region, rawDir, outDir, proj } = loadRegion();
 const read = (f: string) => JSON.parse(fs.readFileSync(path.join(rawDir, f), 'utf8'));
@@ -234,7 +237,13 @@ gradeRoads(ground, TN, TC, H, roadMask);
 // (the 30 m elevation model shows a slope there) and the housing storeys stand above the shops.
 const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|restaurant|fast_food|bank|pharmacy|clinic|dentist|bar|pub|ice_cream|fuel)$/.test(t.amenity ?? '');
 const hex = (s: string) => parseInt(s.slice(1), 16);
-for (const d of drafts) { const c = region.complexes?.find(q => new RegExp(q.match).test(d.name ?? '')); if (c) d.look = { wall: hex(c.wall), stone: hex(c.stone), terraces: c.terraces, attics: c.attics }; }
+for (const d of drafts) {
+  const c = region.complexes?.find(q => q.match && new RegExp(q.match).test(d.name ?? '') || q.ids?.includes(d.id.replace(/[#~].*/, ''))); if (!c) continue;
+  const { match: _m, ids: _i, name: _n, basis: _b, storeys, wall, stone, accent, dark, side, ...rest } = c, tone = (s?: string) => s ? hex(s) : undefined; d.kind = 'apartment';
+  d.look = { ...rest, wall: hex(wall), stone: hex(stone), accent: tone(accent), dark: tone(dark), side: tone(side) }; if (storeys && /^est/.test(d.hs)) { d.levels = storeys; d.h = storeys * 3 + 1.5; d.hs = 'published'; }
+}
+// Parts of a block share its design.
+for (const d of drafts) if (d.look && !d.part) for (const p of parts) if (!p.look && within(p, d)) { p.look = d.look; p.kind = 'apartment'; }
 for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.tags)) {
   const p = proj.toLocal(e.lat!, e.lon!), edge = (r: number[]) => { let q = 99; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); return q; };
   const d = drafts.find(o => o.look && Math.hypot(o.cx - p.x, o.cz - p.z) < 60 && edge(o.rings[0]) < 4); if (!d) continue;
@@ -257,6 +266,10 @@ for (const s of paved) {
     const q = bounds(d.rings[0]), x = (q.x0 + q.x1) / 2, f = s.floors.find(o => x >= o[0] && x <= o[2] && q.z1 >= o[1] && q.z1 <= o[3]); if (!f) continue;
     const slope = (f[5] - f[4]) / (f[2] - f[0]); d.street = { nx: 0, nz: 1, x, z: q.z1, y: f[4] + slope * (x - f[0]), slope: -slope, shops: [] };
   }
+}
+// Squares inside a complex: level ground as seen in site photos, easing into the elevation model around it.
+for (const s of region.squares ?? []) for (const [x0, z0, x1, z1, y, fade] of s.levels) for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) {
+  const x = i * TC - H, z = j * TC - H, d = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1)); if (d < fade) { const k = 1 - d / fade; ground[j * TN + i] += (y - ground[j * TN + i]) * k * k * (3 - 2 * k); }
 }
 // Grading may shift the abutments slightly: tilt each deck to meet them again.
 for (const c of chains) {
@@ -292,6 +305,8 @@ for (const q of region.photos ?? []) {
   const d = drafts.find(o => o.name === q.building && !o.part), file = path.join(outDir, 'photo', `${q.model}.json`); if (!d || !fs.existsSync(file)) continue; d.photo = q.model;
   (JSON.parse(fs.readFileSync(file, 'utf8')).solids as number[][]).forEach((r, i) => drafts.push({ ...d, id: `${d.id}~${i}`, name: undefined, photo: undefined, street: undefined, look: undefined, hidden: true, rings: [r], cx: (r[0] + r[4]) / 2, cz: (r[1] + r[5]) / 2 }));
 }
+// Arcade columns in front of drawn shop fronts block the way too.
+for (const d of drafts.slice()) if (d.look?.type === 'villa' && d.street && !d.photo && !d.hidden) arcade(d, signedArea(d.rings[0]) > 0 ? d.rings[0] : d.rings[0].reduce<number[]>((l, _, i) => i % 2 ? l : [d.rings[0][i], d.rings[0][i + 1], ...l], [])).forEach((r, i) => drafts.push({ ...d, id: `${d.id}~${i}`, name: undefined, street: undefined, look: undefined, hidden: true, rings: [r], h: SHOP - 1, cx: (r[0] + r[4]) / 2, cz: (r[1] + r[5]) / 2 }));
 // Parts of one building stand on the outline's ground, not each on their own.
 for (const p of parts) { const o = drafts.find(d => !d.part && within(p, d)); if (o) { p.gMin = o.gMin; p.gMean = o.gMean; } }
 
@@ -360,7 +375,7 @@ for (let z = -H; z < H; z += STEP) for (let x = -H; x < H; x += STEP) {
   const px = x + rnd() * STEP, pz = z + rnd() * STEP, r = rnd();
   if (!inside(px, pz) || blocked.get(px, pz)) continue;
   const c = cover.get(px, pz);
-  if (c === 3 ? r < 0.85 : c === 2 ? r < 0.22 : c === 1 && r < 0.13) (c === 3 ? forest : planted).push(px, pz);
+  if (c === 3 ? r < 0.85 : c === 2 ? r < 0.22 : c === 1 && r < (region.pavements && Math.hypot(px, pz) < region.playRadius ? 0.2 : 0.13)) (c === 3 ? forest : planted).push(px, pz);
 }
 for (const r of surface) if (['secondary', 'tertiary', 'residential', 'primary'].includes(r.cls) && !r.bridge && r.name) {
   let carry = 4;
@@ -368,10 +383,48 @@ for (const r of surface) if (['secondary', 'tertiary', 'residential', 'primary']
     const dx = r.pts[k + 2] - r.pts[k], dz = r.pts[k + 3] - r.pts[k + 1], L = Math.hypot(dx, dz);
     for (; carry < L; carry += 9) for (const side of [-1, 1]) {
       const off = (r.w / 2 + 1.9) * side, x = r.pts[k] + (dx / L) * carry - (dz / L) * off, z = r.pts[k + 1] + (dz / L) * carry + (dx / L) * off;
-      if (inside(x, z) && !blocked.get(x, z)) planted.push(x, z);
+      if (inside(x, z) && !blocked.get(x, z) && !(region.pavements && Math.hypot(x, z) < region.playRadius)) planted.push(x, z);
     }
     carry -= L;
   }
+}
+// ---------------------------------------------------------------- pavements and planting
+// Raised pavements run beside the streets and stop where another carriageway, a building, a stream or a
+// photographed stretch is in the way. Which streets have one, and its width, is an estimate.
+const walks: Walk[] = [], leafless: number[] = [], shrubs: number[] = [], WALK = 2.2, solid = new Mask(H, 0.5); for (const d of drafts) if (!d.part && d.kind !== 'roof') solid.stroke([...d.rings[0], d.rings[0][0], d.rings[0][1]], 1); for (const d of drafts) if (!d.part && d.kind !== 'roof') solid.fill(d.rings);
+const street0 = planted.length;
+if (region.pavements) {
+  const carriage = surface.filter(r => vehicular(r) || r.cls === 'stream'), hedged = region.pavements.hedge ? new RegExp(region.pavements.hedge) : null, WALKED = /^(secondary|tertiary|residential)$/;
+  const boxes = carriage.map(r => bounds(r.pts)), nearBuilt = (x: number, z: number) => Math.hypot(x, z) < region.playRadius;
+  const clear = (x: number, z: number, need: number) => carriage.every((r, i) => { const b = boxes[i], m = r.w / 2 + need; if (x < b.x0 - m || x > b.x1 + m || z < b.z0 - m || z > b.z1 + m) return true; for (let k = 0; k + 3 < r.pts.length; k += 2) if (closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d < m) return false; return true; });
+  const free = (x: number, z: number) => inside(x, z) && !solid.get(x, z) && !zone.get(x, z) && !paved.some(s => x > s.area[0] - 1 && x < s.area[2] + 1 && z > s.area[1] - 1 && z < s.area[3] + 1);
+  for (const r of surface) if (WALKED.test(r.cls) && !r.bridge) for (const side of r.oneway ? [1] as const : [1, -1] as const) {
+    const hedge = !!hedged?.test(r.name ?? ''), off = r.w / 2 + 0.05 + (hedge ? 1.05 : 0) + WALK / 2, line = offsetLine(r.pts, off * side), dense: number[] = [];
+    for (let k = 0; k + 3 < line.length; k += 2) { const L = Math.hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]), n = Math.max(1, Math.round(L)); for (let i = 0; i < n; i++) dense.push(line[k] + ((line[k + 2] - line[k]) * i) / n, line[k + 1] + ((line[k + 3] - line[k + 1]) * i) / n); } dense.push(...line.slice(-2));
+    let run: number[] = []; const close = () => {
+      let L = 0; for (let i = 2; i < run.length; i += 2) L += Math.hypot(run[i] - run[i - 2], run[i + 1] - run[i - 1]);
+      if (L > 4) {
+        // Points on a straight line are dropped.
+        const pts = [run[0], run[1]]; for (let i = 2; i + 2 < run.length; i += 2) { const a = pts.length - 2; let far = 0; for (let q = 2; q <= i; q += 2) far = Math.max(far, closestOnSegment(run[q], run[q + 1], pts[a], pts[a + 1], run[i + 2], run[i + 3]).d * (Math.hypot(run[q] - pts[a], run[q + 1] - pts[a + 1]) > 0 ? 1 : 0)); if (far > 0.04 && Math.hypot(run[i] - pts[a], run[i + 1] - pts[a + 1]) > 0.5) pts.push(run[i], run[i + 1]); } pts.push(...run.slice(-2));
+        walks.push({ pts, w: WALK, side, ...(hedge && L > 8 ? { hedge: true } : {}) });
+        for (let i = 6, s = 0; i + 6 < run.length; i += 2, s++) if (s % 9 === 0) { const dx = run[i + 2] - run[i], dz = run[i + 3] - run[i + 1], l = Math.hypot(dx, dz) || 1, o = hedge ? WALK / 2 + 0.5 : WALK / 2 - 0.35; (hedge ? leafless : planted).push(run[i] + (dz / l) * o * side, run[i + 1] - (dx / l) * o * side); }
+      } run = [];
+    };
+    for (let i = 0; i < dense.length; i += 2) { const x = dense[i], z = dense[i + 1]; if (nearBuilt(x, z) && free(x, z) && clear(x, z, WALK / 2 - 0.1)) run.push(x, z); else close(); } close();
+  }
+}
+// Bushes along the foot of the blocks: invented planting.
+for (const d of drafts) if (d.look && !d.part && !d.id.includes('~') && !d.photo) { const r = signedArea(d.rings[0]) > 0 ? d.rings[0] : null; for (let i = 0; i < d.rings[0].length; i += 2) { const j = (i + 2) % d.rings[0].length, ax = d.rings[0][i], az = d.rings[0][i + 1], dx = d.rings[0][j] - ax, dz = d.rings[0][j + 1] - az, L = Math.hypot(dx, dz), s = r ? 1 : -1; for (let q = 0.8; q < L - 0.6; q += 1.25) { const o = 1.5 + rnd() * 0.8, x = ax + (dx / L) * q + (dz / L) * o * s, z = az + (dz / L) * q - (dx / L) * o * s; if (rnd() < 0.62 && inside(x, z) && !solid.get(x, z) && !d.street) shrubs.push(x, z); } } }
+const onWalk = new Mask(H, 0.5); for (const w of walks) onWalk.stroke(w.pts, w.w + 0.6); for (const r of surface) if (vehicular(r)) onWalk.stroke(r.pts, r.w + 1);
+for (const s of region.squares ?? []) { for (const y of s.yards) onWalk.fill([y.ring]); leafless.push(...s.bareTrees); }
+for (let i = street0 - 2; i >= treeNodes.length; i -= 2) if (onWalk.get(planted[i], planted[i + 1])) planted.splice(i, 2);
+for (let i = shrubs.length - 2; i >= 0; i -= 2) if (onWalk.get(shrubs[i], shrubs[i + 1])) shrubs.splice(i, 2);
+for (const s of region.squares ?? []) for (let i = planted.length - 2; i >= 0; i -= 2) if (s.yards.some(y => inPolygon(planted[i], planted[i + 1], [y.ring])) || s.props.some(p => Math.hypot(p.x - planted[i], p.z - planted[i + 1]) < Math.max(p.w, p.d) / 2 + 1.5)) planted.splice(i, 2);
+// Paved surrounds of the blocks and a path from each to the nearest street, painted on the ground.
+for (const d of drafts.slice()) if (d.look && !d.part && !d.id.includes('~') && !d.photo) {
+  areas.push({ cls: 'apron', rings: [d.rings[0]] });
+  let best = 90, q = null as null | { x: number; z: number }; for (const r of surface) if ((vehicular(r) && r.cls !== 'rail' && !/motorway|trunk/.test(r.cls) || /^(footway|path|pedestrian)$/.test(r.cls)) && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) { const c = closestOnSegment(d.cx, d.cz, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (c.d < best) { best = c.d; q = c; } }
+  if (!q) continue; const dx = (q.x - d.cx) / best, dz = (q.z - d.cz) / best; let hit = false; for (let s = 0; s < best; s += 1) { const x = d.cx + dx * s, z = d.cz + dz * s; if (drafts.some(o => o !== d && !o.part && !o.hidden && inPolygon(x, z, o.rings))) hit = true; } if (!hit) areas.push({ cls: 'lane', rings: [[d.cx, d.cz, q.x, q.z]] });
 }
 // Photographed streets bring their own trees.
 for (const s of paved) { for (const l of [forest, planted]) for (let i = l.length - 2; i >= 0; i -= 2) if (l[i] > s.area[0] && l[i] < s.area[2] && l[i + 1] > s.area[1] && l[i + 1] < s.area[3]) l.splice(i, 2); }
@@ -404,7 +457,7 @@ for (const s of paved) {
   s.solids.forEach((o, i) => at(o.ring[0], o.ring[1]).buildings.push({ id: `${s.model}~${i}`, src: 'osm', kind: 'other', rings: [o.ring], h: o.h, minH: 0, levels: 1, hs: 'est-default', gMin: o.y, gMean: o.y, hidden: true }));
 }
 for (const { layer: _l, tunnel: _t, nodes: _n, id: _i, ...r } of surface) { const o: Road = { ...r, w: r2(r.w), pts: r.pts.map(r2) }; spread(r.pts, r.w + 4, c => c.roads.push(o)); }
-for (const a of areas) { const o: Area = { cls: a.cls, rings: a.rings.map(r => r.map(r2)) }; spread(a.rings[0], 1, c => c.areas.push(o)); }
+for (const a of areas) { const o: Area = { cls: a.cls, rings: a.rings.map(r => r.map(r2)) }; spread(a.rings[0], a.cls === 'apron' ? 6 : 1.5, c => c.areas.push(o)); }
 for (const c of chains) {
   let piece: Deck | null = null, home: ChunkData | null = null;
   for (let i = 0; i + 1 < c.ys.length; i++) {
@@ -413,10 +466,20 @@ for (const c of chains) {
     piece.pts.push(...b);
   }
 }
-const scatter = (l: number[], key: 'treesForest' | 'treesPlanted' | 'lamps' | 'crossings') => {
-  for (let i = 0; i < l.length; i += 2) { const c = at(l[i], l[i + 1]); c[key].push(Math.round((l[i] + H - c.cx * CS) * 10), Math.round((l[i + 1] + H - c.cz * CS) * 10)); }
+for (const w of walks) { const o: Walk = { ...w, pts: w.pts.map(r2) }; spread(w.pts, 3, c => (c.walks ??= []).push(o)); }
+for (const s of region.squares ?? []) {
+  for (const y of s.yards) spread(y.ring, 0, c => (c.yards ??= []).push(y));
+  s.props.forEach((p, i) => {
+    (at(p.x, p.z).props ??= []).push(p); const g = p.at ?? groundAt(p.x, p.z);
+    if (isSolid(p)) at(p.x, p.z).buildings.push({ id: `prop~${i}`, src: 'osm', kind: 'other', rings: [propRing(p).map(r2)], h: r2((p.y ?? 0) + p.h), minH: 0, levels: 1, hs: 'est-default', gMin: r2(g), gMean: r2(g), hidden: true });
+    // Steps are walked on as one sloping surface; only stairs along the x or z axis are supported.
+    if (p.t === 'stairs') (at(p.x, p.z).floors ??= []).push(...Array.from({ length: 24 }, (_, k): number[] => { const f = (k + 1) / 24, a = ((p.a ?? 0) * Math.PI) / 180, sx = Math.round(Math.sin(a)), sz = Math.round(Math.cos(a)), run = p.d / 24, o = p.d / 2 - run * (k + 0.5), x = p.x + sx * o, z = p.z + sz * o, hx = sx ? run / 2 : p.w / 2, hz = sz ? run / 2 : p.w / 2, y = r2(g + (p.y ?? 0) + p.h * f); return [r2(x - hx), r2(z - hz), r2(x + hx), r2(z + hz), y, y]; }));
+  });
+}
+const scatter = (l: number[], key: 'treesForest' | 'treesPlanted' | 'lamps' | 'crossings' | 'shrubs' | 'treesBare' | 'treesPine') => {
+  for (let i = 0; i < l.length; i += 2) { const c = at(l[i], l[i + 1]); (c[key] ??= []).push(Math.round((l[i] + H - c.cx * CS) * 10), Math.round((l[i + 1] + H - c.cz * CS) * 10)); }
 };
-scatter(forest, 'treesForest'); scatter(planted, 'treesPlanted'); scatter(lamps, 'lamps'); scatter(crossings, 'crossings');
+scatter(forest, 'treesForest'); scatter(planted, 'treesPlanted'); scatter(lamps, 'lamps'); scatter(crossings, 'crossings'); scatter(shrubs, 'shrubs'); scatter(leafless, 'treesBare'); for (const s of region.squares ?? []) scatter(s.pines ?? [], 'treesPine');
 for (let i = 0; i < lamps.length; i += 2) {
   // Lamp arms reach over the nearest street or path.
   let best = 25, dir = 0;
@@ -447,16 +510,16 @@ const stats = { buildings: drafts.filter(d => !d.part && !d.id.includes('~')).le
   roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
   treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, lamps: lamps.length / 2, places: uniq.length };
 const KINDS: BuildingKind[] = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'];
-const skyline: Record<string, number[][]> = {};
+const skyline: Record<string, number[][]> = {}, tones = [...new Set(drafts.flatMap(d => d.look ? [d.look.wall] : []))];
 for (const d of drafts) if (!d.hidden && d.kind !== 'roof' && d.h >= 5)
-  (skyline[`${chunkOf(d.cx)}_${chunkOf(d.cz)}`] ??= []).push([r2(d.gMean), r2(d.h), KINDS.indexOf(d.kind), ...d.rings[0].map(v => Math.round(v * 10) / 10)]);
+  (skyline[`${chunkOf(d.cx)}_${chunkOf(d.cz)}`] ??= []).push([r2(d.gMean), r2(d.h), KINDS.indexOf(d.kind) + 10 * (d.look ? tones.indexOf(d.look.wall) + 1 : 0), ...d.rings[0].map(v => Math.round(v * 10) / 10)]);
 const r1 = (l: number[]) => l.map(v => Math.round(v * 10) / 10), touches = (l: number[]) => { const b = bounds(l); return b.x1 > -H && b.x0 < H && b.z1 > -H && b.z0 < H; };
 const mapData: MapData = {
-  roads: surface.filter(r => touches(r.pts)).map(r => ({ cls: r.cls, name: r.name, w: r2(r.w), pts: r1(r.pts) })), areas: areas.filter(a => touches(a.rings[0])).map(a => ({ cls: a.cls, rings: a.rings.map(r1) })),
+  roads: surface.filter(r => touches(r.pts)).map(r => ({ cls: r.cls, name: r.name, w: r2(r.w), pts: r1(r.pts) })), areas: areas.filter(a => a.cls !== 'apron' && a.cls !== 'lane' && touches(a.rings[0])).map(a => ({ cls: a.cls, rings: a.rings.map(r1) })),
   buildings: drafts.filter(d => !d.part && !d.id.includes('~')).flatMap(d => d.rings.map(r1)), labels: uniq.filter(p => p.type !== 'bus_stop').map((p): [string, number, number, boolean] => [p.name, p.x, p.z, /park|residential|school|university|library|station/.test(p.type)]).sort((a, b) => +b[3] - +a[3]),
   numbers: drafts.filter(d => !d.part && /^\d{3,4}(동)?$/.test(d.name ?? '')).map(d => [d.name!, r2(d.cx), r2(d.cz)]) };
 fs.writeFileSync(path.join(outDir, 'map.json'), JSON.stringify(mapData));
-const manifest: Manifest = { id: region.id, name: region.name, utcOffset: region.utcOffset, skyline, center: region.center, halfExtent: H, playRadius: region.playRadius, chunkSize: CS, terrainCell: TC,
+const manifest: Manifest = { id: region.id, name: region.name, utcOffset: region.utcOffset, skyline, tones, looks: region.complexes?.map(c => ({ name: c.name, basis: c.basis })), ...(region.pavements || region.squares ? { paving: [...new Set(['walk', 'hedge', ...(region.squares ?? []).flatMap(s => s.yards.map(y => y.tile))])] } : {}), center: region.center, halfExtent: H, playRadius: region.playRadius, chunkSize: CS, terrainCell: TC,
   far: { half: FH, cell: FC, heights: far.map(v => Math.round(v * 10) / 10) }, base: { cell: BC, heights: base }, spawn,
   cover: coverGrid,
   numbered: drafts.filter(d => /^\d{2,4}(동)?$/.test(d.name ?? '')).map((d): [string, number, number] => [d.name!.replace('동', ''), r2(d.cx), r2(d.cz)]).sort((a, b) => a[0].localeCompare(b[0])),

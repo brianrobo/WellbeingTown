@@ -21,10 +21,26 @@ const blob = (r: number, y: number, x: number, z: number, d: number, sy = 1) => 
   g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); return g.translate(x, y, z);
 };
 const trunk = (h: number) => paint(new THREE.CylinderGeometry(0.09, 0.17, h, 5, 1, true).translate(0, h / 2, 0), 0x6b5a4a);
-const cone = (r: number, h: number, y: number, seg: number, hex: number) => paint(new THREE.ConeGeometry(r, h, seg, 1, true).translate(0, y, 0), hex, 0.55);
+/** Tapered branch between two points. */
+function limb(a: number[], b: number[], r0: number, r1: number, hex: number, seg = 5) {
+  const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), L = d.length(), g = new THREE.CylinderGeometry(r1, r0, L, seg, 1, true).translate(0, L / 2, 0);
+  return paint(g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize())).translate(a[0], a[1], a[2]), hex);
+}
+/** Leafless street tree: a trunk that forks `depth` times. */
+function twigs(depth: number) {
+  const parts: THREE.BufferGeometry[] = [limb([0, 0, 0], [0, 2.1, 0], 0.13, 0.1, 0x685c50)];
+  const grow = (p: number[], dir: THREE.Vector3, len: number, r: number, left: number, turn: number) => {
+    if (!left) return; for (let k = 0; k < 3; k++) { const a = turn + k * 2.094, v = dir.clone().multiplyScalar(1.5).add(new THREE.Vector3(Math.cos(a), 0.45, Math.sin(a))).normalize(), q = [p[0] + v.x * len, p[1] + v.y * len, p[2] + v.z * len]; parts.push(limb(p, q, r, r * 0.55, 0x6f6257, left > 1 ? 4 : 3)); grow(q, v, len * 0.68, r * 0.55, left - 1, turn + 1.1 + k); }
+  };
+  grow([0, 2.05, 0], new THREE.Vector3(0, 1, 0), 1.75, 0.075, depth, 0.4); return mergeGeometries(parts)!;
+}
 export const TREES = {
   broad: { near: mergeGeometries([trunk(3.4), ...([[1.45, 4.1, 0, 0, 0x5f7f3a], [1.15, 5.3, 0.35, 0.2, 0x708f45], [1.0, 4.4, -1.0, 0.35, 0x587736], [0.95, 4.3, 0.75, -0.9, 0x678640], [0.9, 3.9, 0.55, 0.95, 0x5a7a38], [0.7, 6.1, -0.15, -0.1, 0x7a994d]] as const).map(([r, y, x, z, c]) => paint(blob(r, y, x, z, 1), c, 0.42))])!, far: paint(blob(2, 4.5, 0, 0, 1, 1.08), 0x64833d, 0.5) },
-  pine: { near: mergeGeometries([trunk(3), cone(1.75, 2.3, 3.1, 9, 0x3b5c36), cone(1.45, 2.1, 4.3, 9, 0x41643a), cone(1.1, 1.9, 5.5, 8, 0x486c40), cone(0.7, 1.6, 6.6, 7, 0x507546)])!, far: cone(1.75, 5.8, 4.5, 6, 0x426439) },
+  // Korean red pine as seen all over the complex: bare reddish trunk, flat layered crowns.
+  pine: { near: mergeGeometries([limb([0, 0, 0], [0.35, 2.6, 0.1], 0.19, 0.14, 0x7a5442), limb([0.35, 2.6, 0.1], [0.05, 5.2, -0.1], 0.14, 0.08, 0x8a5b42), limb([0.3, 3.1, 0.1], [1.35, 4.1, 0.5], 0.07, 0.04, 0x8a5b42), limb([0.2, 3.7, 0], [-1.1, 4.7, -0.4], 0.07, 0.04, 0x8a5b42),
+    ...([[1.05, 4.25, 1.35, 0.5, 0x3f5b36], [1.0, 4.85, -1.15, -0.4, 0x3a5533], [1.25, 5.5, 0.1, -0.1, 0x466339], [0.75, 6.1, 0.35, 0.25, 0x4d6b3d]] as const).map(([r, y, x, z, c]) => paint(blob(r, y / 0.42, x, z, 1).scale(1, 0.42, 1), c, 0.5))])!, far: mergeGeometries([limb([0, 0, 0], [0.1, 4.2, 0], 0.17, 0.1, 0x7f5743), paint(blob(1.75, 5 / 0.55, 0, 0, 1).scale(1, 0.55, 1), 0x425e38, 0.5)])! },
+  bare: { near: twigs(3), far: twigs(2) },
+  shrub: { near: paint(blob(0.62, 0.42, 0, 0, 1, 0.8), 0x5f6b3a, 0.5), far: paint(blob(0.62, 0.42, 0, 0, 0, 0.8), 0x5f6b3a, 0.5) },
 };
 export const treeMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'tree');
 

@@ -33,7 +33,7 @@ export function buildTerrace(bufs: Bufs, b: Building, rings: number[][], src: RG
       if (!recess) box(0, L, 0, 1, base - 0.14, base + 0.1, SLAB);
     } else wall('stone', 0, L, low, base, stoneC);
 
-    if (L < 2.6 || !along && L > 16) wall('stone', 0, L, base, lid, stoneC);
+    if (L < 2.6 || !along && (L > 16 || L < 4)) wall('stone', 0, L, base, lid, stoneC);
     else if (!along) {
       // End wall: stone up to the last storey, one column of small windows.
       const c = L / 2, lastY = lid - fh; wall('stone', 0, c - 1.7, base, lastY, stoneC); wall('low', c - 1.7, c + 1.7, base, lastY, stoneC); wall('stone', c + 1.7, L, base, lastY, stoneC); wall('plain', 0, L, lastY, lid, wallC); box(0, L, 0, 0.07, lastY - 0.12, lastY + 0.12, SLAB);

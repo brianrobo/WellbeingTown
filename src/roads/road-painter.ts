@@ -22,14 +22,17 @@ export function paintGround(chunk: ChunkData, size: number, chunkSize: number, h
   g.fillRect(0, 0, size, size);
   g.setTransform(s, 0, 0, s, -ox * s, -oz * s);
   g.lineJoin = 'round';
-  for (const a of chunk.areas) paintArea(g, a);
+  for (const a of chunk.areas) if (a.cls !== 'apron' && a.cls !== 'lane') paintArea(g, a);
+  // Round the blocks: a paved surround, a planted bed at the wall, and paths to the street (all estimated).
+  const outline = (a: Area, w: number, colour: string) => { g.lineWidth = w; g.strokeStyle = colour; g.beginPath(); for (const r of a.rings) { g.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i], r[i + 1]); if (a.cls === 'apron') g.closePath(); } g.stroke(); };
+  g.lineCap = 'round'; for (const [cls, w, colour] of [['apron', 10.6, '#8f8b84'], ['lane', 3.2, '#8f8b84'], ['apron', 10, '#a59f96'], ['lane', 2.6, '#a59f96'], ['apron', 5, '#6f7048']] as const) for (const a of chunk.areas) if (a.cls === cls) outline(a, w, colour);
 
   const roads = chunk.roads.filter(r => !r.bridge).sort((a, b) => rank(a) - rank(b));
   const line = (r: Road, w: number, colour: string, dash: number[] = [], cap: CanvasLineCap = 'round') => {
     g.lineCap = cap; g.lineWidth = w; g.strokeStyle = colour; g.setLineDash(dash);
     trace(g, r.pts); g.stroke(); g.setLineDash([]);
   };
-  for (const r of roads) if (SIDEWALK.test(r.cls)) line(r, r.w + 5.2, '#b3aa9f');
+  for (const r of roads) if (SIDEWALK.test(r.cls)) line(r, r.w + 5.2, '#94685a');
   for (const r of roads) if (VEHICLE.test(r.cls)) line(r, r.w + 0.5, '#c9c6be');
   for (const r of roads) if (r.cls === 'stream') { line(r, r.w + 3, '#7d7a63'); line(r, r.w, '#54809a'); }
   for (const r of roads) if (!VEHICLE.test(r.cls) && r.cls !== 'stream') {

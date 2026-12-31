@@ -4,7 +4,7 @@ import type { ChunkData, Manifest } from '../geo/types.ts';
 import type { MeshArrays } from '../terrain/terrain-mesh.ts';
 import { buildTerrain } from '../terrain/terrain-mesh.ts';
 import { sampleGrid } from '../terrain/heightfield.ts';
-import { buildBuildings } from '../buildings/generator.ts';
+import { buildBuildings, SOURCE_HEX } from '../buildings/generator.ts';
 import type { FacadeMaterials } from '../buildings/facades.ts';
 import type { WorldPhysics } from '../physics/world-physics.ts';
 import { PhotoModels } from '../buildings/photo.ts';
@@ -32,6 +32,7 @@ export class WorldStreamer {
   private workers: Worker[]; private pending = new Set<string>(); private inbox: Response[] = []; private standIns = new Map<string, THREE.Group>();
   private deckMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'land');
   private markMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }), 'mark');
+  private tiles = new Map<string, THREE.MeshLambertMaterial>();
   private x = 0; private z = 0;
   private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
   constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
@@ -41,6 +42,10 @@ export class WorldStreamer {
       w.onmessage = (e: MessageEvent<Response>) => this.inbox.push(e.data);
       return w;
     });
+    for (const id of world.paving ?? []) {
+      const m = weatherproof(new THREE.MeshLambertMaterial({ color: 0x8a7a70 }), 'paving'); this.tiles.set(id, m);
+      new THREE.TextureLoader().load(`${url}/photo/pave-${id}.webp`, t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; m.map = t; m.color.set(0xffffff); m.needsUpdate = true; }, undefined, () => { this.errors.push(`paving ${id}`); console.error('paving', id); });
+    }
     this.buildStandIns();
   }
   get loading() { return this.pending.size + this.inbox.length; }
@@ -61,7 +66,7 @@ export class WorldStreamer {
       for (let i = 0; i < t.uv!.length; i += 2) { t.uv![i] = ((cx + t.uv![i]) * S) / (2 * H); t.uv![i + 1] = ((cz + t.uv![i + 1]) * S) / (2 * H); }
       g.add(new THREE.Mesh(toGeometry(t), land));
       const kinds = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'] as const;
-      const simple = buildBuildings((skyline[key] ?? []).map((a, i) => ({ id: `${key}${i}`, src: 'osm', kind: kinds[a[2]], rings: [a.slice(3)], h: a[1], minH: 0, levels: Math.round(a[1] / 3), hs: 'osm-levels', gMin: a[0] - 4, gMean: a[0] })));
+      const simple = buildBuildings((skyline[key] ?? []).map((a, i) => ({ id: `${key}${i}`, src: 'osm', kind: kinds[a[2] % 10], look: a[2] >= 10 ? { type: 'plain' as const, wall: this.world.tones![Math.floor(a[2] / 10) - 1], stone: 0 } : undefined, rings: [a.slice(3)], h: a[1], minH: 0, levels: Math.round(a[1] / 3), hs: 'osm-levels', gMin: a[0] - 4, gMean: a[0] })));
       for (const b of simple) g.add(new THREE.Mesh(toGeometry(b), this.facades.normal[b.facade]));
       g.traverse(o => { o.matrixAutoUpdate = false; });
       this.standIns.set(key, g); this.scene.add(g);
@@ -121,6 +126,7 @@ export class WorldStreamer {
     for (const b of data.buildings) if (b.photo) this.photos.place(b.photo, group, () => this.chunks.get(c.key) === c).catch(e => { this.errors.push(`photo ${b.photo}: ${(e as Error).message}`); console.error('photo', b.photo, e); });
     for (const id of data.models ?? []) { const [ox, oz] = this.origin(c); this.photos.place(id, group, () => this.chunks.get(c.key) === c, data.glow.map((v, i) => v / 10 + (i % 2 ? oz : ox))).catch(e => { this.errors.push(`photo ${id}: ${(e as Error).message}`); console.error('photo', id, e); }); }
     if (m.markings) { c.marks = new THREE.Mesh(toGeometry(m.markings), this.markMaterial); c.marks.receiveShadow = true; c.marks.visible = m.size > this.options.farTexture; group.add(c.marks); }
+    for (const p of m.paving) { const g = toGeometry(p), mat = this.tiles.get(p.tile); if (!mat) continue; g.setAttribute('lamp', new THREE.BufferAttribute(p.lamp, 1)); const s = new THREE.Mesh(g, mat); s.receiveShadow = true; s.castShadow = p.tile === 'hedge'; s.name = `pave-${p.tile}`; group.add(s); }
     if (m.decks) { const d = new THREE.Mesh(toGeometry(m.decks), this.deckMaterial); d.castShadow = d.receiveShadow = true; group.add(d); }
     if (m.labels) {
       const t = new THREE.Texture(m.labels.atlas); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
@@ -130,7 +136,7 @@ export class WorldStreamer {
     for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
     this.chunks.set(c.key, c);
     this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < 90);
-    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks, data.floors);
+    this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
     this.scene.add(group); this.standIns.get(c.key)!.visible = false;
   }
@@ -145,6 +151,7 @@ export class WorldStreamer {
     c.trees = ([
       [TREES.broad, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0], [TREES.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0],
       [TREES.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0], [TREES.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0],
+      [TREES.bare, c.data.treesBare ?? [], 1, () => true], [TREES.pine, c.data.treesPine ?? [], 1.05, () => true], [TREES.shrub, c.data.shrubs ?? [], 1, () => true],
     ] as const).flatMap(([t, xy, scale, pick]) => { const m = instances(t[lod], treeMaterial, xy, ox, oz, y, { share, vary: true, scale, pick }); return m ? [m] : []; });
     for (const t of c.trees) { t.castShadow = near; t.matrixAutoUpdate = false; c.group.add(t); }
     c.treesNear = near;
@@ -152,7 +159,9 @@ export class WorldStreamer {
   private paintSource(c: Chunk) {
     for (const m of c.buildings) { const u = m.geometry.userData; m.geometry.setAttribute('color', this.sourceView ? u.src : u.color); m.material = this.sourceView ? this.facades.source : this.facades.normal[m.userData.facade as keyof FacadeMaterials['normal']]; }
   }
-  setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c); this.photos.setSourceView(on); }
+  setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c);
+    // Pavements and squares repeat a pattern at estimated places.
+    for (const m of this.tiles.values()) { m.userData.map ??= m.map; m.map = on ? null : m.userData.map; m.color.set(on ? SOURCE_HEX['est-default'] : m.map ? 0xffffff : 0x8a7a70); m.needsUpdate = true; } this.photos.setSourceView(on); }
   setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
   private unload(c: Chunk) {
     this.scene.remove(c.group); (c.group.userData.glow as THREE.Texture).dispose();

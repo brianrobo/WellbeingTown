@@ -8,6 +8,9 @@ import { WorldPhysics } from '../src/physics/world-physics.ts';
 import { sunPosition } from '../src/environment/sun.ts';
 import { buildBuildings } from '../src/buildings/generator.ts';
 import { fromPan, toPov } from '../src/ui/streetview.ts';
+import { buildPaving, KERB } from '../src/roads/paving-mesh.ts';
+import { centreline } from '../src/buildings/roofline.ts';
+import { closestOnSegment } from '../src/geo/polygon.ts';
 import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
 
 const near = (a: number, b: number, e: number) => assert.ok(Math.abs(a - b) <= e, `${a} vs ${b}`);
@@ -58,7 +61,7 @@ test('stepped fronts have windows, only end walls are blank; terraced housing is
   // An L of two wings: the two wing ends are blank, whichever wing is longer.
   const ell: Building = { ...slab, name: undefined, h: 45, levels: 15, rings: [[0, 0, 40, 0, 40, 10, 10, 10, 10, 45, 0, 45]] }, stair = buildBuildings([ell]).find(q => q.facade === 'low')!;
   assert.deepEqual([...new Set(Array.from({ length: stair.normal.length / 3 }, (_, i) => `${Math.round(stair.normal[3 * i]) + 0},${Math.round(stair.normal[3 * i + 2]) + 0}`))].sort(), ['0,1', '1,0']);
-  const t: Building = { ...slab, h: 17.5, look: { wall: 0xffffff, stone: 0xffffff, terraces: true, attics: true }, street: { nx: 0, nz: 1, x: 15, z: 20, y: 0, slope: 0.04, shops: [['가게', 2, 1]] } };
+  const t: Building = { ...slab, h: 17.5, look: { type: 'terrace', wall: 0xffffff, stone: 0xffffff, terraces: true, attics: true }, street: { nx: 0, nz: 1, x: 15, z: 20, y: 0, slope: 0.04, shops: [['가게', 2, 1]] } };
   assert.equal(frontOf(t, 'terrace'), 5); assert.ok(frontOf(t, 'shop') >= 5); assert.equal(frontOf({ ...t, street: undefined }, 'shop'), 0);
   for (const a of buildBuildings([t])) for (let i = 0; i < a.index.length; i += 3) {
     const [p, q, r] = [a.index[i], a.index[i + 1], a.index[i + 2]].map(k => [a.position[3 * k], a.position[3 * k + 1], a.position[3 * k + 2]]), u = q.map((v, k) => v - p[k]), w = r.map((v, k) => v - p[k]);
@@ -119,4 +122,42 @@ test('the photographed street can be walked: kerb, steps and hedge behave like t
   // Nowhere does the terrain show through, and no single step is higher than a stair.
   for (let x = 91; x < 209; x += 0.5) for (let z = 108.5; z < 137; z += 0.25) if ((x < 177.5 || z > 116) && [0, 0.25].every(d => !p.blocked(x, z + d, 77.4, 0.05))) { const t = p.terrain(x, z)!; assert.ok(y(x, z) - t > 0.005, `terrain at ${x}, ${z}`); assert.ok(Math.abs(y(x, z + 0.25) - y(x, z)) < 0.2, `step at ${x}, ${z}`); }
   assert.equal(p.blocked(130, 118.7, y(130, 118.7), 0.3), true); assert.equal(p.blocked(130, 117, y(130, 117), 0.3), false); assert.equal(p.blocked(130, 122, y(130, 122), 0.3), false);
+});
+
+const WORLD = 'public/world/gwanggyo-wellbeing', chunksOf = () => (JSON.parse(fs.readFileSync(`${WORLD}/manifest.json`, 'utf8')) as Manifest).chunks.map(k => JSON.parse(fs.readFileSync(`${WORLD}/chunks/${k}.json`, 'utf8')) as ChunkData);
+test('pavements lie a kerb above the ground, never on a carriageway or in a house, and hedges leave the brick free', () => {
+  let tested = 0, hedges = 0;
+  for (const c of chunksOf()) {
+    if (!c.walks) continue; const ox = c.cx * 250 - 1250, oz = c.cz * 250 - 1250, h = c.heights.map(v => v / 100), p = new WorldPhysics(1250, 250, 5); p.add(`${c.cx}_${c.cz}`, c.cx, c.cz, h, c.buildings, c.decks, c.floors, c.walks);
+    for (const m of buildPaving(c, h, 51, 5, ox, oz)) {
+      const n = m.position.length / 3; assert.ok(m.index.every(i => i < n) && m.position.every(Number.isFinite) && m.uv.every(Number.isFinite)); assert.equal(m.lamp.length, n);
+      // Every ground triangle faces up and rests on the terrain at its own lift.
+      for (let i = 0; i < m.index.length; i += 3) { const [a, b, d] = [0, 1, 2].map(k => m.index[i + k] * 3), q = m.position; if (m.normal[a + 1] < 0.5) continue; const up = (q[b + 2] - q[a + 2]) * (q[d] - q[a]) - (q[b] - q[a]) * (q[d + 2] - q[a + 2]); assert.ok(up > -1e-3, `${m.tile} winding`); if (m.tile !== 'hedge') near(q[a + 1] - sampleGrid(h, 51, (q[a] - ox) / 5, (q[a + 2] - oz) / 5), m.tile === 'walk' ? KERB : 0.05, 0.02); }
+    }
+    for (const w of c.walks) for (let i = 0; i + 3 < w.pts.length; i += 2) {
+      const x = (w.pts[i] + w.pts[i + 2]) / 2, z = (w.pts[i + 1] + w.pts[i + 3]) / 2; if (x < ox || z < oz || x >= ox + 250 || z >= oz + 250) continue; tested++; if (w.hedge) hedges++;
+      for (const r of c.roads) if (/^(primary|secondary|tertiary|residential|service|living_street|unclassified)$/.test(r.cls) && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) assert.ok(closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d > r.w / 2 + 0.7, `pavement on the road at ${x}, ${z}`);
+      const y = p.terrain(x, z)!; near(p.floor(x, z, y)!, y + KERB, 0.02); assert.equal(p.blocked(x, z, y, 0.3), false, `blocked at ${x}, ${z}`);
+    }
+  }
+  assert.ok(tested > 500 && hedges > 20, `${tested} ${hedges}`);
+});
+test('all complexes have their design, and pitched roofs cover the whole block', () => {
+  const all = chunksOf().flatMap(c => c.buildings), named = all.filter(b => /^8[0-8]\d\d$/.test(b.name ?? '') && !b.id.includes('~')); assert.ok(named.length >= 74);
+  for (const b of named) assert.ok(b.look, b.name);
+  assert.ok(all.filter(b => b.hs === 'published').every(b => b.levels === 4) && all.some(b => b.hs === 'published'));
+  for (const b of named.filter(q => q.look!.type === 'villa')) {
+    const r = signedArea(b.rings[0]) > 0 ? b.rings[0] : b.rings[0].reduce<number[]>((l, _, i) => i % 2 ? l : [b.rings[0][i], b.rings[0][i + 1], ...l], []), l = centreline(r); assert.ok(l, `no ridge on ${b.name}`);
+    for (let i = 0; i < r.length; i += 2) { let best = Infinity; for (let k = 0; k + 1 < l.length; k++) { const q = closestOnSegment(r[i], r[i + 1], l[k].x, l[k].z, l[k + 1].x, l[k + 1].z), s = l[k], side = (r[i] - q.x) * -s.dz + (r[i + 1] - q.z) * s.dx; best = Math.min(best, q.d - Math.max(...[k, k + 1].map(j => side > 0 ? l[j].a : l[j].b))); } assert.ok(best < 0.9, `${b.name} corner ${i / 2} sticks out ${best.toFixed(2)} m`); }
+  }
+});
+test('the stairs of the inner square can be climbed and lead up to the next row', () => {
+  const c: ChunkData = JSON.parse(fs.readFileSync(`${WORLD}/chunks/5_4.json`, 'utf8')), d: ChunkData = JSON.parse(fs.readFileSync(`${WORLD}/chunks/5_5.json`, 'utf8')), p = new WorldPhysics(1250, 250, 5); for (const q of [c, d]) p.add(`${q.cx}_${q.cz}`, q.cx, q.cz, q.heights.map(v => v / 100), q.buildings, q.decks, q.floors, q.walks);
+  let y = p.floor(229.5, 4, 90)!; const y0 = y; for (let z = 4; z > -14; z -= 0.1) { const f = p.floor(229.5, z, y)!; assert.ok(Math.abs(f - y) < 0.45, `step of ${(f - y).toFixed(2)} at ${z}`); assert.equal(p.blocked(229.5, z, f, 0.35), false); y = f; } assert.ok(y - y0 > 1.8);
+});
+test('new block designs and site objects have no inside-out faces', () => {
+  for (const c of chunksOf()) {
+    const list = c.buildings.filter(b => b.look), h = c.heights.map(v => v / 100), g = (x: number, z: number) => sampleGrid(h, 51, (x + 1250 - c.cx * 250) / 5, (z + 1250 - c.cz * 250) / 5); if (!list.length && !c.props) continue;
+    for (const m of buildBuildings(list, c.props, g)) { let bad = 0; for (let i = 0; i < m.index.length; i += 3) { const [a, b, d] = [0, 1, 2].map(k => m.index[i + k] * 3), p = m.position, u = [0, 1, 2].map(k => p[b + k] - p[a + k]), v = [0, 1, 2].map(k => p[d + k] - p[a + k]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; if (n[0] * m.normal[a] + n[1] * m.normal[a + 1] + n[2] * m.normal[a + 2] < -1e-3) bad++; } assert.equal(bad, 0, `${m.facade} in ${c.cx}_${c.cz}`); }
+  }
 });

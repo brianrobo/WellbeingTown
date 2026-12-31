@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeProjection } from '../../src/geo/projection.ts';
 
+import type { Look, Prop, Yard } from '../../src/geo/types.ts';
+
 export interface Region {
   id: string; name: string;
   center: { lat: number; lon: number };
@@ -12,10 +14,15 @@ export interface Region {
   spawn: { lat: number; lon: number; headingDeg: number; exact?: boolean };
   /** Extra searchable addresses. */
   /**
-   * Low-rise terraced complexes, by building number. Colours are estimates until checked on site.
-   * terraces, attics: published material mentions a terrace for every home and attic rooms.
+   * Design of each housing complex, by building number (`match`) or map id (`ids`). basis says what the
+   * colours and shapes rest on: photo = seen in site photos, guess = nothing but the type of housing.
+   * storeys: number of storeys from press reports, for blocks without a mapped height.
    */
-  complexes?: { match: string; name: string; wall: string; stone: string; terraces?: boolean; attics?: boolean }[];
+  complexes?: ({ match?: string; ids?: string[]; name: string; basis: 'photo' | 'guess'; storeys?: number; wall: string; stone: string; accent?: string; dark?: string; side?: string } & Omit<Look, 'wall' | 'stone' | 'accent' | 'dark' | 'side'>)[];
+  /** Raised brick pavements beside streets; hedge: names of streets with a hedge along the carriageway (seen in site photos). */
+  pavements?: { hedge?: string };
+  /** Squares and objects inside a complex, placed by eye from site photos. levels flatten the ground: [x0, z0, x1, z1, height, fade]. */
+  squares?: { levels: number[][]; yards: Yard[]; props: Prop[]; bareTrees: number[]; pines?: number[] }[];
   /** Buildings with photographed walls: model in public/world/<id>/photo, and the slope of the forecourt seen in the photos (metres per metre, eastwards). */
   photos?: { building: string; model: string; slope: number }[];
   /** Street stretches rebuilt from site photos: model in public/world/<id>/photo; fronts: buildings whose shops open onto its forecourt, with the forecourt level at the wall's middle taken from the model. */

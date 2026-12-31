@@ -110,7 +110,7 @@ async function main() {
     const d = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void }, el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
     if (d.fullscreenElement ?? d.webkitFullscreenElement) (d.exitFullscreen ?? d.webkitExitFullscreen)?.call(d); else (el.requestFullscreen ?? el.webkitRequestFullscreen)?.call(el);
   };
-  setupLegend(); credit(world);
+  setupLegend(world); credit(world);
   setupPlaces(world, world.numbered.map(([name, x, z]) => ({ name: `${name}동`, x, z })), t => { player.teleport(t.x, t.z, undefined, true, true); if (touch) toggleMenu(false); });
   player.teleport(world.spawn.x, world.spawn.z, world.spawn.yaw);
 

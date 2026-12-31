@@ -1,10 +1,20 @@
 /** On-disk world format, shared by the build scripts and the runtime. */
 
-/** Where a building's height comes from. Only the first two rest on surveyed/mapped data. */
-export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'est-neighbour' | 'est-default';
+/** Where a building's height comes from. The first two rest on surveyed/mapped data; published: storeys stated in press reports. */
+export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'published' | 'est-neighbour' | 'est-default';
 export type BuildingKind = 'apartment' | 'house' | 'commercial' | 'civic' | 'roof' | 'other';
 
-export interface Look { wall: number; stone: number; terraces?: boolean; attics?: boolean }
+/** How the blocks of one complex are drawn (region file, `complexes`). */
+export interface Look {
+  /** villa: pitched roofs; terrace: a terrace per home; tower: apartment blocks; plain: colour only, for distant stand-ins. */
+  type: 'villa' | 'terrace' | 'tower' | 'plain';
+  wall: number; stone: number; accent?: number; dark?: number; side?: number; stoneFloors?: number;
+  /** End walls of towers. */
+  ends?: 'glazed' | 'stripes' | 'plain'; grid?: boolean; slots?: boolean; pier?: boolean;
+  terraces?: boolean; attics?: boolean;
+  /** Block number written top to bottom, and how far below the roof edge numbers start. */
+  down?: boolean; drop?: number;
+}
 export interface Building {
   id: string;
   src: 'osm' | 'overture';
@@ -17,7 +27,7 @@ export interface Building {
   gMin: number; gMean: number;
   /** Outline replaced by building:part volumes: collides, but is not drawn. */
   hidden?: boolean;
-  /** Low-rise terraced housing with estimated colours (region file, `complexes`). */
+  /** Design of the complex this block belongs to. */
   look?: Look;
   /** Shops at street level: outward direction, a point on the street, its height and slope, and mapped shops. */
   street?: { nx: number; nz: number; x: number; z: number; y: number; slope: number; shops: [string, number, number][] };
@@ -48,7 +58,16 @@ export interface ChunkData {
   lampDirs: number[]; glow: number[];
   /** Ready-made ground models from site photos, and the level surfaces they add: [x0, z0, x1, z1, height at x0, height at x1]. */
   models?: string[]; floors?: number[][];
+  walks?: Walk[]; yards?: Yard[]; props?: Prop[];
+  /** Low bushes and leafless trees, same coordinates as the other trees. */
+  shrubs?: number[]; treesBare?: number[]; treesPine?: number[];
 }
+/** Raised pavement beside a street: centre line, width, side of the street it lies on (1 right, -1 left of the line), hedge towards the road. */
+export interface Walk { pts: number[]; w: number; side: 1 | -1; hedge?: boolean }
+/** Paved ground in a named pattern, one repeat every `size` metres from (x, z). */
+export interface Yard { tile: string; ring: number[]; x: number; z: number; size: number }
+/** Hand-placed object seen in site photos. a: heading in degrees; y: height above ground (or the absolute level `at`). */
+export interface Prop { t: 'box' | 'planter' | 'pot' | 'arch' | 'stairs'; x: number; z: number; a?: number; w: number; d: number; h: number; y?: number; at?: number; c?: string; text?: string }
 export interface Place { name: string; type: string; x: number; z: number }
 export interface Manifest {
   id: string; name: string; center: { lat: number; lon: number };
@@ -64,6 +83,12 @@ export interface Manifest {
   chunks: string[]; places: Place[];
   /** Always-loaded low detail volumes, per chunk key: [groundY, height, kindIndex, x,z,x,z,...]. */
   skyline: Record<string, number[][]>;
+  /** Wall colours of the complexes; kindIndex in skyline is kind + 10 * (index here + 1). */
+  tones?: number[];
+  /** What the colours and shapes of each complex rest on. */
+  looks?: { name: string; basis: 'photo' | 'guess' }[];
+  /** Names of ground textures, photo/pave-<name>.webp. */
+  paving?: string[];
   sources: { osm: string; dem: string; overture: string | null };
   stats: Record<string, number>;
 }

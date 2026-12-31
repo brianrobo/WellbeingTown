@@ -4,7 +4,7 @@ import { SOURCE_HEX } from '../buildings/generator.ts';
 import { PHOTO_HEX } from '../buildings/photo.ts';
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const LEGEND: Record<HeightSource, string> = { 'osm-height': '실제: OSM 높이 태그', 'osm-levels': '실제 층수로 계산 (층당 3m)', overture: 'Overture 높이/층수', 'est-neighbour': '추정: 주변 아파트 층수', 'est-default': '추정: 건물 유형별 기본값' };
+const LEGEND: Record<HeightSource, string> = { 'osm-height': '실제: OSM 높이 태그', 'osm-levels': '실제 층수로 계산 (층당 3m)', overture: 'Overture 높이/층수', published: '공개 기사에 나온 층수', 'est-neighbour': '추정: 주변 아파트 층수', 'est-default': '추정: 건물 유형별 기본값' };
 export interface Target { name: string; x: number; z: number }
 
 /** Name of the closest named road, or null when none is within reach. */
@@ -35,11 +35,13 @@ export function setupPlaces(world: Manifest, numbered: Target[], go: (t: Target)
   };
   input.oninput = show; show();
 }
-export function setupLegend() {
+export function setupLegend(world: Manifest) {
   const rows: [number, string][] = [[PHOTO_HEX, '실제: 현장에서 찍은 외벽·길 사진'], ...(Object.keys(LEGEND) as HeightSource[]).map((k): [number, string] => [SOURCE_HEX[k], LEGEND[k]])];
   $('legend').replaceChildren(...rows.map(([hex, text]) => {
     const li = document.createElement('li'), i = document.createElement('i'); i.style.background = `#${hex.toString(16).padStart(6, '0')}`; li.append(i, text); return li;
   }));
+  const named = (b: string) => (world.looks ?? []).filter(l => l.basis === b).map(l => l.name).join(', ');
+  for (const [b, text] of [['photo', '외벽 색·모양을 현장 사진에서 본 단지(창 배치는 추정)'], ['guess', '외벽 색·모양이 모두 추정인 단지']]) if (named(b)) { const li = document.createElement('li'); li.textContent = `${text}: ${named(b)}`; $('legend').append(li); }
 }
 export function nearestPlace(world: Manifest, x: number, z: number) {
   let best = 150, name = '';

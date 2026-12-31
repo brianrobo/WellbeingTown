@@ -3,12 +3,13 @@
  * footprints as extruded polygons, and bridge decks. No rigid-body engine is needed
  * until there are dynamic objects.
  */
-import type { Building, Deck } from '../geo/types.ts';
+import { KERB } from '../roads/paving-mesh.ts';
+import type { Building, Deck, Walk } from '../geo/types.ts';
 import { bounds, closestOnSegment, inPolygon } from '../geo/polygon.ts';
 import { sampleGrid } from '../terrain/heightfield.ts';
 
 interface Collider { rings: number[][]; x0: number; z0: number; x1: number; z1: number; bottom: number; top: number }
-interface Patch { heights: ArrayLike<number>; n: number; x0: number; z0: number; colliders: Collider[]; decks: Deck[]; floors: number[][] }
+interface Patch { heights: ArrayLike<number>; n: number; x0: number; z0: number; colliders: Collider[]; decks: Deck[]; floors: number[][]; walks: (Walk & ReturnType<typeof bounds>)[] }
 export interface Body { x: number; y: number; z: number }
 
 export class WorldPhysics {
@@ -16,10 +17,10 @@ export class WorldPhysics {
   private half: number; private size: number; private cell: number;
   constructor(half: number, size: number, cell: number) { this.half = half; this.size = size; this.cell = cell; }
 
-  add(key: string, cx: number, cz: number, heights: ArrayLike<number>, buildings: Building[], decks: Deck[], floors: number[][] = []) {
+  add(key: string, cx: number, cz: number, heights: ArrayLike<number>, buildings: Building[], decks: Deck[], floors: number[][] = [], walks: Walk[] = []) {
     const colliders = buildings.filter(b => !b.part && b.kind !== 'roof' && b.minH < 2.2)
       .map(b => ({ rings: b.rings, ...bounds(b.rings[0]), bottom: b.gMin - 2, top: b.gMean + b.h }));
-    this.patches.set(key, { heights, n: Math.round(this.size / this.cell) + 1, x0: cx * this.size - this.half, z0: cz * this.size - this.half, colliders, decks, floors });
+    this.patches.set(key, { heights, n: Math.round(this.size / this.cell) + 1, x0: cx * this.size - this.half, z0: cz * this.size - this.half, colliders, decks, floors, walks: walks.map(w => ({ ...w, ...bounds(w.pts) })) });
   }
   remove(key: string) { this.patches.delete(key); }
   private key(x: number, z: number) {
@@ -39,6 +40,8 @@ export class WorldPhysics {
   floor(x: number, z: number, y: number): number | null {
     let g = this.terrain(x, z);
     if (g === null) return null;
+    // Pavements lie a kerb above the ground; runs are stored with every chunk they touch.
+    { const [i, j] = this.key(x, z), base = g; for (const w of this.patches.get(`${i}_${j}`)!.walks) { const m = w.w / 2; if (x < w.x0 - m || x > w.x1 + m || z < w.z0 - m || z > w.z1 + m) continue; for (let k = 0; k + 3 < w.pts.length; k += 2) if (closestOnSegment(x, z, w.pts[k], w.pts[k + 1], w.pts[k + 2], w.pts[k + 3]).d <= m) { g = base + KERB; break; } } }
     for (const p of this.near(x, z)) {
       for (const [x0, z0, x1, z1, a, b] of p.floors) if (x >= x0 && x <= x1 && z >= z0 && z <= z1) { const h = a + ((b - a) * (x - x0)) / (x1 - x0); if (h > g && y >= h - 0.9) g = h; }
       for (const d of p.decks) for (let k = 0; k + 5 < d.pts.length; k += 3) {
