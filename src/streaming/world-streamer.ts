@@ -9,10 +9,10 @@ import type { FacadeMaterials } from '../buildings/facades.ts';
 import type { WorldPhysics } from '../physics/world-physics.ts';
 import { PhotoModels } from '../buildings/photo.ts';
 import { weatherproof } from '../environment/surface.ts';
-import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, treeMaterial } from '../environment/vegetation.ts';
+import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, leaves, treeMaterial } from '../environment/vegetation.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
-export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number }
+export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
 interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; marks: THREE.Mesh | null; buildings: THREE.Mesh[] }
 type Loaded = Extract<Response, { type: 'loaded' }>;
 
@@ -86,7 +86,7 @@ export class WorldStreamer {
         if (d > o.view + 120) { this.unload(c); continue; }
         const size = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
         if (size !== c.asked) { c.asked = size; this.send(key, { type: 'ground', key, ground: size }); }
-        const near = d < 90 || (c.treesNear && d < 130);
+        const near = d < o.treesNear || (c.treesNear && d < o.treesNear + 40);
         if (near !== c.treesNear) this.plant(c, near);
       } else if (d <= o.view && !this.pending.has(key)) want.push({ key, d });
     }
@@ -135,7 +135,7 @@ export class WorldStreamer {
     const [ox, oz] = this.origin(c), y = this.heightIn(c);
     for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
     this.chunks.set(c.key, c);
-    this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < 90);
+    this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < this.options.treesNear);
     this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings, data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
     this.scene.add(group); this.standIns.get(c.key)!.visible = false;
@@ -148,11 +148,12 @@ export class WorldStreamer {
   private plant(c: Chunk, near: boolean) {
     for (const t of c.trees) { c.group.remove(t); (t as THREE.InstancedMesh).dispose(); }
     const [ox, oz] = this.origin(c), y = this.heightIn(c), lod = near ? 'near' : 'far', share = this.options.trees;
+    const leafy = near && this.options.leafy ? leaves() : null, L = leafy?.trees;
     c.trees = ([
-      [TREES.broad, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0], [TREES.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0],
-      [TREES.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0], [TREES.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0],
-      [TREES.bare, c.data.treesBare ?? [], 1, () => true], [TREES.pine, c.data.treesPine ?? [], 1.05, () => true], [TREES.shrub, c.data.shrubs ?? [], 1, () => true],
-    ] as const).flatMap(([t, xy, scale, pick]) => { const m = instances(t[lod], treeMaterial, xy, ox, oz, y, { share, vary: true, scale, pick }); return m ? [m] : []; });
+      [TREES.broad, L?.wild, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0], [TREES.pine, L?.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0],
+      [TREES.broad, L?.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0], [TREES.pine, L?.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0],
+      [TREES.bare, undefined, c.data.treesBare ?? [], 1, () => true], [TREES.pine, L?.pine, c.data.treesPine ?? [], 1.05, () => true], [TREES.shrub, L?.shrub, c.data.shrubs ?? [], 1, () => true],
+    ] as const).flatMap(([t, leaf, xy, scale, pick]) => { const m = instances(leaf ?? t[lod], leaf ? leafy!.material : treeMaterial, xy, ox, oz, y, { share, vary: true, tint: t !== TREES.bare, scale, pick }); return m ? [m] : []; });
     for (const t of c.trees) { t.castShadow = near; t.matrixAutoUpdate = false; c.group.add(t); }
     c.treesNear = near;
   }
@@ -162,7 +163,7 @@ export class WorldStreamer {
   setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c);
     // Pavements and squares repeat a pattern at estimated places.
     for (const m of this.tiles.values()) { m.userData.map ??= m.map; m.map = on ? null : m.userData.map; m.color.set(on ? SOURCE_HEX['est-default'] : m.map ? 0xffffff : 0x8a7a70); m.needsUpdate = true; } this.photos.setSourceView(on); }
-  setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
+  setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees || o.leafy !== this.options.leafy; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
   private unload(c: Chunk) {
     this.scene.remove(c.group); (c.group.userData.glow as THREE.Texture).dispose();
     for (const t of c.trees) (t as THREE.InstancedMesh).dispose();

@@ -18,9 +18,9 @@ import { $, credit, nearestPlace, roadAt, roadsNear, setupLegend, setupPlaces } 
 
 type Quality = 'low' | 'medium' | 'high';
 const QUALITY: Record<Quality, StreamOptions & { ratio: number; shadow: number }> = {
-  low: { view: 350, closeTexture: 2048, nearTexture: 1024, farTexture: 256, trees: 0.45, ratio: 1.25, shadow: 1024 },
-  medium: { view: 550, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 0.8, ratio: 1.5, shadow: 2048 },
-  high: { view: 850, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 1, ratio: 2, shadow: 4096 },
+  low: { view: 350, closeTexture: 2048, nearTexture: 1024, farTexture: 256, trees: 0.45, leafy: false, treesNear: 90, ratio: 1.25, shadow: 1024 },
+  medium: { view: 550, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 0.8, leafy: true, treesNear: 90, ratio: 1.5, shadow: 2048 },
+  high: { view: 850, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 1, leafy: true, treesNear: 170, ratio: 2, shadow: 4096 },
 };
 /** Fixed late-spring date; the sun path is computed for the region's coordinates. */
 const DAY_OF_YEAR = 135;

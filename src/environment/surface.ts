@@ -8,7 +8,7 @@ import * as THREE from 'three';
 export const surface = {
   uSnow: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uSkyCol: { value: new THREE.Color(0.5, 0.6, 0.7) },
 };
-export type SurfaceKind = 'ground' | 'land' | 'building' | 'photo' | 'paving' | 'tree' | 'mark';
+export type SurfaceKind = 'ground' | 'land' | 'building' | 'photo' | 'paving' | 'tree' | 'leaf' | 'mark';
 const NOISE = `
 float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*37.); }
 float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }`;
@@ -41,6 +41,13 @@ const BODY: Record<SurfaceKind, string> = {
   diffuseColor.rgb*=.62+.5*vn(vW.xz*3.1+vW.y*2.3)+.28*vn(vW.zy*7.);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.3,.29,.28),uSnow*.6);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.92),smoothstep(.0,.55,up+.35*vn(vW.xz*4.)-.25)*uSnow*.92);`,
+  // Cards of leaves: shade both faces by the crown's own normals, and let light through from behind.
+  leaf: `
+  normal=normalize(vNormal); up=dot(normal,normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz));
+  diffuseColor.rgb*=.82+.36*vn(vW.xz*.9+vW.y*.7);
+  totalEmissiveRadiance+=diffuseColor.rgb*uSkyCol*.34;
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.3,.29,.28),uSnow*.6);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.92),smoothstep(.0,.55,up+.35*vn(vW.xz*4.)-.25)*uSnow*.92);`,
   mark: `diffuseColor.rgb=mix(diffuseColor.rgb*(.8+.25*vn(vW.xz*17.)),vec3(.62,.66,.72),uSnow*.6); wetK=uWet*.35;`,
 };
 
@@ -48,7 +55,7 @@ export function weatherproof<T extends THREE.MeshLambertMaterial>(m: T, kind: Su
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, surface); if (glow) s.uniforms.uGlow = glow;
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vW; uniform float uTime;${kind === 'paving' ? ' attribute float lamp; varying float vLamp;' : ''}`)
-      .replace('#include <begin_vertex>', kind === 'tree' ? `#include <begin_vertex>
+      .replace('#include <begin_vertex>', kind === 'tree' || kind === 'leaf' ? `#include <begin_vertex>
         #ifdef USE_INSTANCING
           float ph=instanceMatrix[3].x*.31+instanceMatrix[3].z*.17; transformed.xz+=vec2(sin(uTime*1.3+ph),cos(uTime*1.1+ph*1.7))*max(0.,position.y-2.)*.014;
         #endif` : '#include <begin_vertex>')
@@ -59,6 +66,9 @@ export function weatherproof<T extends THREE.MeshLambertMaterial>(m: T, kind: Su
         #endif
         vW=(modelMatrix*wp).xyz;${kind === 'paving' ? ' vLamp=lamp;' : ''}`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vW; uniform float uSnow,uWet,uNight,uTime; uniform vec3 uSkyCol; float wetK=0., puddle=0.;${glow ? ' uniform sampler2D uGlow;' : ''}${kind === 'paving' ? ' varying float vLamp;' : ''}${NOISE}`)
+      // Smaller mip levels average leaves away; more alpha keeps distant crowns as full as near ones.
+      .replace('#include <alphatest_fragment>', kind === 'leaf' ? `{ vec2 tx=vMapUv*512., q=dFdx(tx), r=dFdy(tx); diffuseColor.a*=1.+.3*max(0.,.5*log2(max(dot(q,q),dot(r,r)))); }
+        #include <alphatest_fragment>` : '#include <alphatest_fragment>')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         float up=dot(normal,normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz)), dist=length(vW-cameraPosition);
         ${BODY[kind]}`)
