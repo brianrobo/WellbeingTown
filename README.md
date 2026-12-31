@@ -161,6 +161,7 @@ npm run data:build -- <이름>
 ## 검증
 
 ```bash
+npm run check            # 타입 검사와 npm test. npm run build가 먼저 실행하며, 실패하면 빌드와 배포가 멈춤
 npm test                 # 좌표 변환, 충돌, 지형, 데이터 무결성
 npm run verify:browser   # 개발 서버를 켠 상태에서 Chrome으로 조작, 화면, FPS 확인
 npm run verify:map       # 3D 건물과 OSM 공식 지도 비교 (verify:browser 다음에 실행)
@@ -169,6 +170,8 @@ npm run verify:map       # 3D 건물과 OSM 공식 지도 비교 (verify:browser
 결과 이미지는 `artifacts/`에 저장됩니다. 지도 비교는 좌표, 축척, 방향 처리가 맞는지를 확인하는 것이며, OSM 자체의 측량 오차는 확인하지 못합니다.
 
 ## 진행 상황
+
+작업 목록과 상태는 [docs/TASKS.md](docs/TASKS.md), 결정과 이유는 [docs/DECISIONS.md](docs/DECISIONS.md), 작업 규칙은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
 구현됨
 - [x] Phase 1: 데이터 수집, 실제 건물·도로·지형, 자동 생성, 브라우저 실행
