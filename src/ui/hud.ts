@@ -41,7 +41,7 @@ export function setupLegend(world: Manifest) {
     const li = document.createElement('li'), i = document.createElement('i'); i.style.background = `#${hex.toString(16).padStart(6, '0')}`; li.append(i, text); return li;
   }));
   // What the colours above cannot show: everything invented that is not a building.
-  for (const text of ['단지가 아닌 건물의 색과 창 모양은 모두 추정입니다.', '주황색 차와 덤불, 그리고 나무, 화단, 주차 칸, 교차로 신호등과 횡단보도는 추정입니다. 신호등 3곳과 버스 정류장, 가로등, 벤치의 위치만 지도에 있습니다.']) { const li = document.createElement('li'); li.textContent = text; $('legend').append(li); }
+  for (const text of ['단지가 아닌 건물의 색과 창 모양은 모두 추정입니다.', '주황색 차와 덤불, 그리고 나무, 화단, 주차 칸, 교차로 신호등과 횡단보도는 추정입니다. 신호등 3곳과 버스 정류장, 가로등, 전봇대, 벤치의 위치만 지도에 있습니다.']) { const li = document.createElement('li'); li.textContent = text; $('legend').append(li); }
   const named = (b: string) => (world.looks ?? []).filter(l => l.basis === b).map(l => l.name).join(', ');
   for (const [b, text] of [['photo', '외벽 색·모양을 현장 사진에서 본 단지(창 배치는 추정)'], ['guess', '외벽 색·모양이 모두 추정인 단지']]) if (named(b)) { const li = document.createElement('li'); li.textContent = `${text}: ${named(b)}`; $('legend').append(li); }
 }

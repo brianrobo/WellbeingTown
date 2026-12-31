@@ -252,7 +252,7 @@ const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|r
 const hex = (s: string) => parseInt(s.slice(1), 16);
 for (const d of drafts) {
   const c = region.complexes?.find(q => q.match && new RegExp(q.match).test(d.name ?? '') || q.ids?.includes(d.id.replace(/[#~].*/, '')) || q.site && !d.part && d.area >= (q.minArea ?? 0) && sites.some(s => s.id === q.site && inPolygon(d.cx, d.cz, s.rings))); if (!c) continue;
-  if (c.basis === 'photo') d.check = 'partial'; if (c.basis === 'guess' && d.src === 'overture') d.check = 'guess'; if (d.use === 'annex') d.use = undefined; d.ks ??= 'site';
+  d.basis = c.basis; if (c.basis === 'photo') d.check = 'partial'; if (c.basis === 'guess' && d.src === 'overture') d.check = 'guess'; if (d.use === 'annex') d.use = undefined; d.ks ??= 'site';
   const { match: _m, ids: _i, site: _s, minArea: _a, name: _n, basis: _b, storeys, wall, stone, accent, dark, side, ...rest } = c, tone = (s?: string) => s ? hex(s) : undefined; d.kind = 'apartment';
   d.look = { ...rest, wall: hex(wall), stone: hex(stone), accent: tone(accent), dark: tone(dark), side: tone(side) }; if (storeys && /^est/.test(d.hs)) { d.levels = storeys; d.h = storeys * 3 + 1.5; d.hs = 'published'; }
 }
@@ -261,18 +261,19 @@ const ledger = loadLedger(region.id), settled = new Set<Draft>();
 for (const [id, e] of ledger) {
   const own = drafts.filter(d => d.id === id || d.id.startsWith(`${id}#`)); if (!own.length) throw new Error(`ledger: no building ${id} in this world`);
   for (const d of own) {
+    const inner = d.part ? [] : parts.filter(p => p !== d && within(p, d));
+    if ((e.levels || e.h) && inner.length) throw new Error(`ledger: ${id} is drawn through its parts; give the height of each: ${inner.map(p => p.id).join(', ')}`);
+    if (e.kind && e.kind !== 'apartment' && !e.look) d.look = undefined;
+    if (e.kind) for (const p of inner) { p.kind = e.kind; p.ks = 'ledger'; settled.add(p); }
     if (e.kind) { d.kind = e.kind; d.ks = 'ledger'; settled.add(d); } if (e.use) d.use = e.use; if (e.name) d.name = e.name;
-    const before = d.h;
     if (e.levels || e.h) { d.levels = e.levels ?? Math.max(1, Math.round(e.h! / 3)); d.h = e.h ?? d.levels * 3 + (d.kind === 'apartment' ? 1.5 : 0.5); d.hs = e.hs!; }
-    // An outline drawn through its parts passes the new height on to them.
-    if (d.h !== before) for (const p of parts) if (within(p, d)) { p.h *= d.h / before; p.minH *= d.h / before; p.levels = Math.max(1, Math.round(p.levels * (d.h / before))); p.hs = d.hs; }
     if (e.look) { const own = Object.fromEntries(Object.entries(e.look).map(([k, v]) => [k, typeof v === 'string' && v[0] === '#' ? hex(v) : v])); d.look = { type: 'plain', wall: 0xe9e2d3, stone: 0xb3a898, ...d.look, ...own } as Look; }
     if (e.check) d.check = e.check; d.note = { updated: e.updated, evidence: e.evidence, needs: e.needs };
   }
 }
 for (const d of drafts) d.check ??= /^est/.test(d.hs) ? 'guess' : 'partial';
 // Parts of a block share its design.
-for (const d of drafts) if (d.look && !d.part) for (const p of parts) if (!p.look && within(p, d)) { p.look = d.look; p.kind = 'apartment'; p.use = undefined; }
+for (const d of drafts) if (d.look && !d.part) for (const p of parts) if (!p.look && within(p, d)) { p.look = d.look; p.kind = d.kind; p.use = undefined; p.basis = d.basis; }
 for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.tags)) {
   const p = proj.toLocal(e.lat!, e.lon!), edge = (r: number[]) => { let q = 99; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); return q; };
   const d = drafts.find(o => o.look && Math.hypot(o.cx - p.x, o.cz - p.z) < 60 && edge(o.rings[0]) < 4); if (!d) continue;
@@ -499,6 +500,13 @@ const things: { kind: (typeof THINGS)[number]; x: number; z: number; a: number }
   const MAIN = /^(primary|secondary|tertiary)$/, done: number[][] = [];
   if (region.pavements) for (const [id, l] of legs) {
     const main = l.filter(q => (MAIN.test(q.r.cls) || q.r.lanes >= 4) && !q.r.bridge); if (main.reduce((n, q) => n + q.n, 0) < 3) continue;
+    // Three clearly different directions; a street that only splits into two one-way halves is no junction.
+    const ways: number[][] = [];
+    for (const { r } of main) for (const step of [1, -1]) {
+      let i = r.nodes.indexOf(id), run = 0; const ax = r.pts[2 * i], az = r.pts[2 * i + 1]; while (run < 25 && i + step >= 0 && i + step < r.nodes.length) { run += Math.hypot(r.pts[2 * (i + step)] - r.pts[2 * i], r.pts[2 * (i + step) + 1] - r.pts[2 * i + 1]); i += step; }
+      const dx = r.pts[2 * i] - ax, dz = r.pts[2 * i + 1] - az, L = Math.hypot(dx, dz); if (L > 1 && ways.every(w => w[0] * (dx / L) + w[1] * (dz / L) < 0.7)) ways.push([dx / L, dz / L]);
+    }
+    if (ways.length < 3) continue;
     const i0 = main[0].r.nodes.indexOf(id), jx = main[0].r.pts[2 * i0], jz = main[0].r.pts[2 * i0 + 1];
     if (Math.hypot(jx, jz) > region.playRadius || zone.get(jx, jz) || mapped.some(m => m.kind === 'signal' && Math.hypot(m.x - jx, m.z - jz) < 45) || done.some(d => Math.hypot(d[0] - jx, d[1] - jz) < 45)) continue;
     done.push([jx, jz]); const across = Math.max(...main.map(q => q.r.w));
@@ -508,8 +516,8 @@ const things: { kind: (typeof THINGS)[number]; x: number; z: number; a: number }
       while (i + step >= 0 && i + step < r.nodes.length) {
         const ax = r.pts[2 * i], az = r.pts[2 * i + 1], bx = r.pts[2 * (i + step)], bz = r.pts[2 * (i + step) + 1], L = Math.hypot(bx - ax, bz - az); if (L < left) { left -= L; i += step; continue; }
         const ux = (bx - ax) / L, uz = (bz - az) / L, x = ax + ux * left, z = az + uz * left; if (!paved.some(s => x > s.area[0] - 2 && x < s.area[2] + 2 && z > s.area[1] - 2 && z < s.area[3] + 2) && !crossings.some((_, k) => k % 2 === 0 && Math.hypot(crossings[k] - x, crossings[k + 1] - z) < 12)) crossings.push(x, z);
-        // Cars come towards the junction (-u) and keep right.
-        if (!(r.oneway && step === 1)) { const o = r.w / 2 + 0.5, sx = x + ux * 2.8 + uz * o, sz = z + uz * 2.8 - ux * o; put('signal', sx, sz, -uz, ux); }
+        // Cars come towards the junction (-u) and keep right; the signal stands just past the crossing, in sight of the stop line.
+        if (!(r.oneway && step === 1)) { const o = r.w / 2 + 0.5, sx = x - ux * 2.8 + uz * o, sz = z - uz * 2.8 - ux * o; put('signal', sx, sz, -uz, ux); }
         break;
       }
     }
@@ -518,7 +526,7 @@ const things: { kind: (typeof THINGS)[number]; x: number; z: number; a: number }
   for (let i = 0; i < crossings.length; i += 2) {
     let best = 3, hit: (typeof surface)[number] | null = null, s = 0;
     for (const r of surface) if (r.cls in WIDTH && !r.bridge) for (let k = 0, run = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(crossings[i], crossings[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), L = Math.hypot(r.pts[k + 2] - r.pts[k], r.pts[k + 3] - r.pts[k + 1]); if (q.d < best) { best = q.d; hit = r; s = run + L * q.t; } run += L; }
-    if (hit) (hit.gaps ??= []).push(r2(s - 2.6), r2(s + 2.6));
+    if (hit) (hit.gaps ??= []).push(r2(s - 4.1), r2(s + 4.1));
   }
   for (const r of surface) if (r.gaps) {
     const l = Array.from({ length: r.gaps.length / 2 }, (_, i) => [r.gaps![2 * i], r.gaps![2 * i + 1]]).sort((a, b) => a[0] - b[0]), out: number[][] = [];

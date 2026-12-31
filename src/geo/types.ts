@@ -39,6 +39,8 @@ export interface Building {
   gMin: number; gMean: number;
   /** Outline replaced by building:part volumes: collides, but is not drawn. */
   hidden?: boolean;
+  /** What that design rests on: photo = seen on site photos (arrangement still estimated), guess = nothing. */
+  basis?: 'photo' | 'guess';
   /** Design of the complex this block belongs to. */
   look?: Look;
   /** Shops at street level: outward direction, a point on the street, its height and slope, and mapped shops. */

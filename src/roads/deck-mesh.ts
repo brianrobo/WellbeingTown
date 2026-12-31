@@ -3,7 +3,8 @@ import type { Deck } from '../geo/types.ts';
 import type { MeshArrays } from '../terrain/terrain-mesh.ts';
 
 const PATHS = /^(footway|path|cycleway|pedestrian|steps|track)$/;
-export function buildDecks(decks: Deck[]): MeshArrays | null {
+/** Rails and side walls are left out where the deck lies on the ground: a ramp meets its street there. */
+export function buildDecks(decks: Deck[], ground?: (x: number, z: number) => number): MeshArrays | null {
   const p: number[] = [], nn: number[] = [], c: number[] = [], idx: number[] = [];
   const quad = (v: number[][], n: number[], col: number[]) => {
     const k = p.length / 3;
@@ -28,6 +29,7 @@ export function buildDecks(decks: Deck[]): MeshArrays | null {
       }
       quad([at(-1, 0, -0.9), at(-1, 1, -0.9), at(1, 1, -0.9), at(1, 0, -0.9)], [0, -1, 0], side);
       for (const s of [-1, 1]) {
+        const m = at(s, 0, 0), n1 = at(s, 1, 0), mx = (m[0] + n1[0]) / 2, mz = (m[2] + n1[2]) / 2; if (ground && !PATHS.test(d.cls) && (m[1] + n1[1]) / 2 - ground(mx, mz) < 0.7) continue;
         const l = Math.hypot(...off[i]) || 1, o = [(off[i][0] / l) * s, 0, (off[i][1] / l) * s];
         quad([at(s, 0, -0.9), at(s, 1, -0.9), at(s, 1, 0.95), at(s, 0, 0.95)], o, side);
       }

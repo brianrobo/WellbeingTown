@@ -82,7 +82,7 @@ async function main() {
   const setWeather = (k: WeatherKind, instant = false) => { weather.set(k, instant); for (const b of document.querySelectorAll<HTMLButtonElement>('#weather button')) b.classList.toggle('active', b.dataset.w === k); };
   for (const b of document.querySelectorAll<HTMLButtonElement>('#weather button')) b.onclick = () => setWeather(b.dataset.w as WeatherKind);
   setWeather((params.get('weather') ?? 'clear') as WeatherKind, true);
-  const menu = $('menu'), toggleMenu = (open = menu.hidden) => { menu.hidden = !open; $('menu-btn').setAttribute('aria-expanded', String(open)); if (open) document.exitPointerLock?.(); };
+  const menu = $('menu'), toggleMenu = (open = menu.hidden) => { menu.hidden = !open; $('menu-btn').setAttribute('aria-expanded', String(open)); if (open) { info.close(); document.exitPointerLock?.(); } };
   $('menu-btn').onclick = () => toggleMenu();
   scene.add(player.avatar.root);
   const setMode = (m: Mode) => {
@@ -108,7 +108,7 @@ async function main() {
     if (street.open) { if (c === 'Escape' || c === 'KeyR') street.close(); return; }
     if (c === 'KeyR') { openStreet(); return; } if (c === 'Escape') info.close();
     if (c === 'KeyN') void bigMap.toggle(); if (c === 'Escape') void bigMap.toggle(false); if (bigMap.open) return;
-    if (c === 'KeyI') { if (info.shown) info.close(); else showInfo(); } if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
+    if (c === 'KeyI') { if ($('info').hidden) showInfo(); else info.close(); } if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
   };
   $<HTMLSelectElement>('quality').onchange = e => setQuality((e.target as HTMLSelectElement).value as Quality);
   $('source').onclick = () => { const on = !streamer.sourceView; streamer.setSourceView(on); $('source').classList.toggle('active', on); $('legend').hidden = !on; };

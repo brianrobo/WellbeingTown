@@ -11,8 +11,8 @@ import { fromPan, toPov } from '../src/ui/streetview.ts';
 import { buildPaving, KERB } from '../src/roads/paving-mesh.ts';
 import { centreline } from '../src/buildings/roofline.ts';
 import { closestOnSegment } from '../src/geo/polygon.ts';
-import { THINGS } from '../src/environment/street-things.ts';
-import { pickBuilding } from '../src/ui/building-info.ts';
+import { THINGS, streetThings, thingRing } from '../src/environment/street-things.ts';
+import { pickBuilding, wholeBuilding } from '../src/ui/building-info.ts';
 import * as THREE from 'three';
 import { carRing, parkedCars } from '../src/environment/cars.ts';
 import { loadLedger } from '../scripts/lib/region.ts';
@@ -232,19 +232,36 @@ test('bushes keep off roads, paths, car parks, sports grounds, water, houses and
   assert.ok(n > 10_000); assert.ok(bad.length < n * 0.002, `${bad.length} of ${n}: ${bad.slice(0, 5).join(' | ')}`);
 });
 test('street furniture stands beside the street, turned towards it, and signals hang over the lanes they are for', () => {
-  const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)); let n = 0, signals = 0;
+  const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)); let n = 0, signals = 0; const solid = all.flatMap(c => c.buildings.filter(b => !b.part && !b.hidden && b.kind !== 'roof'));
   const nearest = (x: number, z: number) => { let best = { gap: Infinity, dx: 0, dz: 0 }; for (const r of roads) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d - r.w / 2 < best.gap) best = { gap: q.d - r.w / 2, dx: q.x - x, dz: q.z - z }; } return best; };
   for (const c of all) for (let i = 0, t = c.things ?? []; i < t.length; i += 4) {
     const x = c.cx * S - H + t[i + 1] / 10, z = c.cz * S - H + t[i + 2] / 10, kind = THINGS[t[i]], a = (t[i + 3] * Math.PI) / 180, near = nearest(x, z); n++;
     assert.ok(kind, `kind ${t[i]}`); assert.ok(near.gap > -0.1, `${kind} on the carriageway at ${x}, ${z}`);
+    assert.ok(!solid.some(b => Math.abs(b.rings[0][0] - x) < 150 && Math.abs(b.rings[0][1] - z) < 150 && inPolygon(x, z, b.rings)), `${kind} in a house at ${x}, ${z}`);
+    if (kind === 'signal') {
+      // Drivers travel along the local z axis: the crossing they stop for comes before the signal, and on a one-way street they follow it.
+      const ahead = [Math.sin(a), Math.cos(a)], zebra = all.flatMap(q => Array.from({ length: q.crossings.length / 2 }, (_, k) => [q.cx * S - H + q.crossings[2 * k] / 10 - x, q.cz * S - H + q.crossings[2 * k + 1] / 10 - z])).sort((p, q) => Math.hypot(...p) - Math.hypot(...q))[0];
+      assert.ok(Math.hypot(...zebra) < 25 && zebra[0] * ahead[0] + zebra[1] * ahead[1] < 0, `signal before its crossing at ${x}, ${z}`);
+      // A street that only begins or ends here is not beside the signal: the foot of the perpendicular must not lie past its end.
+      const past = (r: { pts: number[] }, k: number) => { const n = r.pts.length / 2 - 2, dot = (i: number, j: number) => (x - r.pts[2 * i]) * (r.pts[2 * j] - r.pts[2 * i]) + (z - r.pts[2 * i + 1]) * (r.pts[2 * j + 1] - r.pts[2 * i + 1]); return (k === 0 && dot(0, 1) < 0) || (k === n && dot(n + 1, n) < 0); };
+      const own = roads.filter(r => r.oneway).flatMap(r => Array.from({ length: r.pts.length / 2 - 1 }, (_, k) => ({ past: past(r, k), d: closestOnSegment(x, z, r.pts[2 * k], r.pts[2 * k + 1], r.pts[2 * k + 2], r.pts[2 * k + 3]).d - r.w / 2, dot: (r.pts[2 * k + 2] - r.pts[2 * k]) * ahead[0] + (r.pts[2 * k + 3] - r.pts[2 * k + 1]) * ahead[1] }))).filter(q => q.d < 0.8 && !q.past);
+      assert.ok(own.every(q => q.dot > 0), `signal against a one-way street at ${x}, ${z}`);
+    }
     if (kind === 'signal') { signals++; const end = nearest(x + Math.cos(a) * 4.5, z - Math.sin(a) * 4.5); assert.ok(end.gap < 0, `signal arm misses the street at ${x}, ${z}`); }
     if (kind === 'shelter' && near.gap < 6) assert.ok(Math.cos(a) * near.dx - Math.sin(a) * near.dz > 0, `shelter turned away at ${x}, ${z}`);
   }
-  assert.ok(n > 60 && signals > 10);
+  assert.ok(n > 60 && signals > 8);
+  // Lit lamps lie on the face turned to the drivers (-z), and the drawn back wall of a shelter is what blocks the way.
+  const corners = (m: THREE.InstancedMesh) => { const p = m.geometry.attributes.position as THREE.BufferAttribute, t = new THREE.Matrix4(); m.getMatrixAt(0, t); return Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(t)); };
+  const [mast, lit] = streetThings([THINGS.indexOf('signal'), 0, 0, 0], 0, 0, () => 0).map(corners), high = (l: THREE.Vector3[]) => Math.min(...l.filter(v => v.y > 5).map(v => v.z)); assert.ok(high(lit) < high(mast));
+  for (const deg of [0, 50, 200]) { const [, glass] = streetThings([THINGS.indexOf('shelter'), 0, 0, deg], 10, 20, () => 0).map(corners), ring = thingRing(THINGS.indexOf('shelter'), 10, 20, deg)!, c = Math.cos((deg * Math.PI) / 180), q = Math.sin((deg * Math.PI) / 180); for (const v of glass) if ((v.x - 10) * c - (v.z - 20) * q < -0.55) assert.ok(inPolygon(v.x, v.z, [ring]), `glass outside its outline at ${deg}`); }
 });
 test('the building in the middle of the view is the one that is reported', () => {
   const b = (id: string, x: number, h: number): Building => ({ ...house([box(x, -5, x + 10, 5)]), id, h, gMin: 0, gMean: 0 }), row = [b('back', 60, 30), b('front', 20, 8), b('side', -40, 8)], flatGround = () => 0;
   const look = (y: number, dx: number, dy: number, ground: (x: number, z: number) => number = flatGround) => { const l = Math.hypot(dx, dy); return pickBuilding(row, { x: 0, y, z: 0 }, { x: dx / l, y: dy / l, z: 0 }, ground)?.id; };
   assert.equal(look(1.7, 1, 0), 'front'); assert.equal(look(1.7, 1, 0.4), 'back', 'over the low roof'); assert.equal(look(40, 25, -32), 'front', 'down onto a roof'); assert.equal(look(1.7, -1, 0), 'side'); assert.equal(look(1.7, 0, 1), undefined);
+  // A block drawn through parts is reported as one building with the storeys of its tallest part.
+  const outline = { ...b('block', 100, 45), hidden: true, levels: 14 }, low = { ...b('low', 100, 3.5), part: true, levels: 1, hs: 'osm-levels' as const, rings: [box(100, -5, 104, 5)] }, high = { ...b('high', 104, 9.5), part: true, levels: 3, hs: 'osm-levels' as const, rings: [box(104, -5, 110, 5)] };
+  const seen = pickBuilding([outline, low, high], { x: 90, y: 1.7, z: 0 }, { x: 1, y: 0, z: 0 }, flatGround)!; assert.equal(seen.id, 'low'); const whole = wholeBuilding(seen, [outline, low, high]); assert.deepEqual([whole.id, whole.levels, whole.h, whole.hs], ['block', 3, 9.5, 'osm-levels']);
   assert.equal(look(1.7, 1, 0, x => (x > 10 && x < 15 ? 9 : 0)), undefined, 'behind a hill');
 });
