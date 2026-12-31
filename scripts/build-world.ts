@@ -259,7 +259,7 @@ for (const d of drafts) {
 // The ledger has the last word on single buildings.
 const ledger = loadLedger(region.id), settled = new Set<Draft>();
 for (const [id, e] of ledger) {
-  const own = drafts.filter(d => d.id === id); if (!own.length) throw new Error(`ledger: no building ${id} in this world`);
+  const own = drafts.filter(d => d.id === id || d.id.startsWith(`${id}#`)); if (!own.length) throw new Error(`ledger: no building ${id} in this world`);
   for (const d of own) {
     if (e.kind) { d.kind = e.kind; d.ks = 'ledger'; settled.add(d); } if (e.use) d.use = e.use; if (e.name) d.name = e.name;
     const before = d.h;

@@ -159,7 +159,7 @@ export class WorldStreamer {
     const [ox, oz] = this.origin(c), y = this.heightIn(c), lod = near ? 'near' : 'far', share = this.options.trees;
     const leafy = near && this.options.leafy ? leaves() : null, L = leafy?.trees;
     // In winter broad-leaved trees are bare (far away: grey-brown crowns) and bushes turn brown; pines stay green.
-    const W = this.winter, bare: [number, number, number] = [1.5, 0.66, 2], dry: [number, number, number] = [1.6, 0.74, 0.8];
+    const W = this.winter, bare: [number, number, number] = [1.5, 0.66, 2], dry: [number, number, number] = [1.38, 0.78, 0.85];
     const wild = W && near ? TREES.bare : TREES.broad, street = near && W ? TREES.bare : TREES.broad, tone = W && !near ? bare : undefined;
     c.trees = ([
       [wild, W ? L?.wildBare : L?.wild, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0, tone], [TREES.pine, L?.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0, undefined],
