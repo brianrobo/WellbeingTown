@@ -21,6 +21,11 @@ export function buildDecks(decks: Deck[]): MeshArrays | null {
       const [ax, ay, az] = d.pts.slice(i * 3, i * 3 + 3), [bx, by, bz] = d.pts.slice(i * 3 + 3, i * 3 + 6), T = 0.1;
       const at = (s: number, e: 0 | 1, h: number) => e ? [bx + off[i + 1][0] * s, by + h, bz + off[i + 1][1] * s] : [ax + off[i][0] * s, ay + h, az + off[i][1] * s];
       quad([at(-1, 0, T), at(1, 0, T), at(1, 1, T), at(-1, 1, T)], [0, 1, 0], top);
+      // Lane lines, drawn just above the deck: yellow in the middle, white between lanes.
+      if (d.lanes) for (let k = 1; k < d.lanes; k++) {
+        const o = (2 * k * (d.w - 1)) / d.lanes / d.w - (d.w - 1) / d.w, half = 0.14 / d.w, mid = !d.oneway && k === Math.round(d.lanes / 2), col = mid ? [0.75, 0.43, 0.035] : [0.72, 0.72, 0.69]; if (!mid && i % 2) continue;
+        for (const s of mid && d.lanes > 2 ? [o - 2 * half, o + 2 * half] : [o]) quad([at(s - half, 0, T + 0.02), at(s + half, 0, T + 0.02), at(s + half, 1, T + 0.02), at(s - half, 1, T + 0.02)], [0, 1, 0], col);
+      }
       quad([at(-1, 0, -0.9), at(-1, 1, -0.9), at(1, 1, -0.9), at(1, 0, -0.9)], [0, -1, 0], side);
       for (const s of [-1, 1]) {
         const l = Math.hypot(...off[i]) || 1, o = [(off[i][0] / l) * s, 0, (off[i][1] / l) * s];

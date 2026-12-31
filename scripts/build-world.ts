@@ -192,7 +192,7 @@ const groundAt = (x: number, z: number) => sampleGrid(ground, TN, (x + H) / TC, 
 // Bridge chains: consecutive bridge ways share one straight grade between their two ends.
 const bridges = surface.filter(r => r.bridge);
 const used = new Set<RawRoad>();
-interface Chain { pts: number[]; w: number; cls: string; layer: number; ys: number[]; nodes: Set<number> }
+interface Chain { lanes: number; oneway: boolean; pts: number[]; w: number; cls: string; layer: number; ys: number[]; nodes: Set<number> }
 const chains: Chain[] = [];
 for (const b of bridges) {
   if (used.has(b)) continue;
@@ -215,7 +215,7 @@ for (const b of bridges) {
   }
   dense.push(pts.at(-2)!, pts.at(-1)!);
   if (!inside(dense[0], dense[1]) || !inside(dense.at(-2)!, dense.at(-1)!)) continue;
-  chains.push({ pts: dense, w: b.w, cls: b.cls, layer: b.layer, ys: [], nodes: all });
+  chains.push({ pts: dense, w: b.w, cls: b.cls, layer: b.layer, ys: [], nodes: all, lanes: b.lanes, oneway: b.oneway });
 }
 const CLEAR = 5.2, cuts: Cut[] = [];
 let humps = 0;
@@ -392,8 +392,8 @@ for (const a of areas) { const v = { residential: 1, campus: 1, university: 1, p
 for (const a of areas) if (a.cls === 'wood') cover.fill(a.rings, 3);
 // Lamps are mapped to a metre or two, road widths are estimated: move lamps to the kerb.
 let lampsMoved = 0;
-for (let i = 0; i < lamps.length; i += 2) for (let pass = 0; pass < 2; pass++) for (const r of surface) if (r.cls in WIDTH && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) {
-  const q = closestOnSegment(lamps[i], lamps[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), out = r.w / 2 + 0.6;
+for (let i = 0; i < lamps.length; i += 2) for (let pass = 0; pass < 2; pass++) for (const r of surface) if (r.cls in WIDTH) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+  const q = closestOnSegment(lamps[i], lamps[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), out = r.w / 2 + (r.bridge ? 1.2 : 0.6);
   if (q.d >= out) continue;
   const dx = r.pts[k + 2] - r.pts[k], dz = r.pts[k + 3] - r.pts[k + 1], l = Math.hypot(dx, dz) || 1, ux = q.d > 0.01 ? (lamps[i] - q.x) / q.d : -dz / l, uz = q.d > 0.01 ? (lamps[i + 1] - q.z) / q.d : dx / l;
   lamps[i] = q.x + ux * out; lamps[i + 1] = q.z + uz * out; if (!pass) lampsMoved++;
@@ -561,7 +561,7 @@ for (const c of chains) {
   let piece: Deck | null = null, home: ChunkData | null = null;
   for (let i = 0; i + 1 < c.ys.length; i++) {
     const a = [c.pts[2 * i], c.ys[i], c.pts[2 * i + 1]].map(r2), b = [c.pts[2 * i + 2], c.ys[i + 1], c.pts[2 * i + 3]].map(r2), to = at((a[0] + b[0]) / 2, (a[2] + b[2]) / 2);
-    if (to !== home || !piece) { piece = { w: r2(c.w + 1), cls: c.cls, pts: a }; home = to; to.decks.push(piece); }
+    if (to !== home || !piece) { piece = { w: r2(c.w + 1), cls: c.cls, pts: a, ...(c.lanes > 1 && c.cls in WIDTH ? { lanes: c.lanes, ...(c.oneway ? { oneway: true } : {}) } : {}) }; home = to; to.decks.push(piece); }
     piece.pts.push(...b);
   }
 }
@@ -583,9 +583,9 @@ const scatter = (l: number[], key: 'treesForest' | 'treesPlanted' | 'lamps' | 'c
 scatter(forest, 'treesForest'); scatter(planted, 'treesPlanted'); scatter(lamps, 'lamps'); scatter(crossings, 'crossings'); scatter(shrubs, 'shrubs'); scatter(leafless, 'treesBare'); for (const s of region.squares ?? []) scatter(s.pines ?? [], 'treesPine');
 for (let i = 0; i < lamps.length; i += 2) {
   // Lamp arms reach over the nearest street or path.
-  let best = 25, dir = 0;
+  let best = 25, dir = 0, low = 1; for (const r of surface) if (street(r)) for (let k = 0; low && k + 3 < r.pts.length; k += 2) if (closestOnSegment(lamps[i], lamps[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d < r.w / 2 + 5) low = 0;
   for (const r of surface) if (r.cls !== 'stream' && r.cls !== 'rail') for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(lamps[i], lamps[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d < best && q.d > 0.05) { best = q.d; dir = (Math.atan2(-(q.z - lamps[i + 1]), q.x - lamps[i]) * 180) / Math.PI; } }
-  at(lamps[i], lamps[i + 1]).lampDirs.push(Math.round(dir));
+  at(lamps[i], lamps[i + 1]).lampDirs.push(Math.round(dir)); (at(lamps[i], lamps[i + 1]).lampLow ??= []).push(low);
   spread([lamps[i], lamps[i + 1]], 14, c => c.glow.push(Math.round((lamps[i] + H - c.cx * CS) * 10), Math.round((lamps[i + 1] + H - c.cz * CS) * 10)));
 }
 

@@ -58,7 +58,7 @@ export interface Road {
 export interface MapData { roads: { cls: string; name?: string; w: number; pts: number[] }[]; areas: Area[]; buildings: number[][]; labels: [string, number, number, boolean][]; numbers: [string, number, number][] }
 export interface Area { cls: string; rings: number[][] }
 /** Bridge deck piece: [x,y,z,...] centre line. */
-export interface Deck { w: number; cls: string; pts: number[] }
+export interface Deck { w: number; cls: string; pts: number[]; lanes?: number; oneway?: boolean }
 export interface ChunkData {
   cx: number; cz: number;
   /** (n+1)^2 heights in centimetres, row-major, north row first. */
@@ -68,6 +68,8 @@ export interface ChunkData {
   treesForest: number[]; treesPlanted: number[]; lamps: number[]; crossings: number[];
   /** Direction of each lamp arm in degrees, and lamps (own and neighbouring) that light this chunk. */
   lampDirs: number[]; glow: number[];
+  /** 1 for lamps beside a path away from traffic: drawn shorter (heights are not mapped). */
+  lampLow?: number[];
   /** Ready-made ground models from site photos, and the level surfaces they add: [x0, z0, x1, z1, height at x0, height at x1]. */
   models?: string[]; floors?: number[][];
   walks?: Walk[]; yards?: Yard[]; props?: Prop[];

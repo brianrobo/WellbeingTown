@@ -135,7 +135,7 @@ export class WorldStreamer {
       group.add(new THREE.Mesh(toGeometry(m.labels), new THREE.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 })));
     }
     const [ox, oz] = this.origin(c), y = this.heightIn(c);
-    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
+    for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs, low: data.lampLow }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
     const cars = data.cars ?? []; if (cars.length) group.add(...parkedCars(cars, ox, oz, y));
     const things = data.things ?? []; if (things.length) group.add(...streetThings(things, ox, oz, y));
     this.chunks.set(c.key, c);
