@@ -11,6 +11,7 @@ import { fromPan, toPov } from '../src/ui/streetview.ts';
 import { buildPaving, KERB } from '../src/roads/paving-mesh.ts';
 import { centreline } from '../src/buildings/roofline.ts';
 import { closestOnSegment } from '../src/geo/polygon.ts';
+import { THINGS } from '../src/environment/street-things.ts';
 import { loadLedger } from '../scripts/lib/region.ts';
 import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
 
@@ -199,4 +200,15 @@ test('invented planting and parked cars stay off carriageways, out of houses, an
     const s = c.shrubs ?? []; for (let i = 0; i < s.length; i += 40) { const x = c.cx * S - H + s[i] / 10, z = c.cz * S - H + s[i + 1] / 10; bushes++; assert.ok(!inHouse(x, z) && !onRoad(x, z, 0), `bush at ${x}, ${z}`); }
   }
   assert.ok(cars > 300 && bushes > 500);
+});
+test('street furniture stands beside the street, turned towards it, and signals hang over the lanes they are for', () => {
+  const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)); let n = 0, signals = 0;
+  const nearest = (x: number, z: number) => { let best = { gap: Infinity, dx: 0, dz: 0 }; for (const r of roads) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d - r.w / 2 < best.gap) best = { gap: q.d - r.w / 2, dx: q.x - x, dz: q.z - z }; } return best; };
+  for (const c of all) for (let i = 0, t = c.things ?? []; i < t.length; i += 4) {
+    const x = c.cx * S - H + t[i + 1] / 10, z = c.cz * S - H + t[i + 2] / 10, kind = THINGS[t[i]], a = (t[i + 3] * Math.PI) / 180, near = nearest(x, z); n++;
+    assert.ok(kind, `kind ${t[i]}`); assert.ok(near.gap > -0.1, `${kind} on the carriageway at ${x}, ${z}`);
+    if (kind === 'signal') { signals++; const end = nearest(x + Math.cos(a) * 4.5, z - Math.sin(a) * 4.5); assert.ok(end.gap < 0, `signal arm misses the street at ${x}, ${z}`); }
+    if (kind === 'shelter' && near.gap < 6) assert.ok(Math.cos(a) * near.dx - Math.sin(a) * near.dz > 0, `shelter turned away at ${x}, ${z}`);
+  }
+  assert.ok(n > 60 && signals > 10);
 });
