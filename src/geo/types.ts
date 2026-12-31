@@ -75,6 +75,8 @@ export interface ChunkData {
   shrubs?: number[]; treesBare?: number[]; treesPine?: number[];
   /** Parked cars, all invented: x, z in decimetres as above, heading in degrees, colour number. */
   cars?: number[];
+  /** Mapped bus stops, signals, utility poles and benches, moved to the edge of the street: kind (THINGS in street-things.ts), x, z in decimetres, direction of the street in degrees. */
+  things?: number[];
 }
 /** Raised pavement beside a street: centre line, width, side of the street it lies on (1 right, -1 left of the line), hedge towards the road. */
 export interface Walk { pts: number[]; w: number; side: 1 | -1; hedge?: boolean }

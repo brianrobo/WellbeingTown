@@ -8,6 +8,7 @@ import { parkCars, plantBanks, plantBeds, plantHedges } from './lib/planting.ts'
 import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
 import { SHOP, wallTone } from '../src/buildings/shape.ts';
 import { arcade } from '../src/buildings/villa.ts';
+import { THINGS } from '../src/environment/street-things.ts';
 import { isSolid, propRing } from '../src/buildings/props.ts';
 import { offsetLine } from '../src/roads/marking-mesh.ts';
 import { sampleGrid } from '../src/terrain/heightfield.ts';
@@ -344,6 +345,7 @@ const AREA: [string, (t: Record<string, string>) => boolean][] = [
   ['residential', t => t.landuse === 'residential'], ['commercial', t => ['commercial', 'retail', 'industrial', 'railway', 'construction'].includes(t.landuse)],
   ['campus', t => /^(school|kindergarten)$/.test(t.amenity ?? '')], ['university', t => /^(university|college)$/.test(t.amenity ?? '')], ['park', t => t.leisure === 'park' || t.leisure === 'garden'],
   ['parking', t => t.amenity === 'parking' && t.parking !== 'underground' && t.parking !== 'multi-storey'], ['playground', t => t.leisure === 'playground'], ['pitch', t => t.leisure === 'pitch']];
+const mapped: { kind: 'stop' | 'signal' | 'pole' | 'bench'; x: number; z: number; shelter: boolean }[] = [];
 const places: Place[] = [], lamps: number[] = [], crossings: number[] = [], treeNodes: number[] = [];
 for (const e of osm.elements) {
   const t = e.tags;
@@ -354,6 +356,7 @@ for (const e of osm.elements) {
     if (t.highway === 'street_lamp') lamps.push(p.x, p.z);
     if (t.highway === 'crossing') crossings.push(p.x, p.z);
     if (t.natural === 'tree') treeNodes.push(p.x, p.z);
+    const kind = t.highway === 'bus_stop' ? 'stop' : t.highway === 'crossing' && t.crossing === 'traffic_signals' ? 'signal' : t.man_made === 'utility_pole' ? 'pole' : t.amenity === 'bench' ? 'bench' : null; if (kind) mapped.push({ kind, x: p.x, z: p.z, shelter: t.shelter !== 'no' });
     const type = t.amenity ?? t.shop ?? t.railway ?? t.tourism ?? t.leisure ?? t.natural ?? (t.highway === 'bus_stop' ? 'bus_stop' : undefined);
     if (t.name && type) places.push({ name: t.name, type, ...p });
     continue;
@@ -471,11 +474,62 @@ if (region.pavements) {
   shrubs.push(...plantBanks(surface.filter(r => r.cls === 'stream'), (x, z) => Math.hypot(x, z) < reach && !hard.get(x, z) && !drives.get(x, z) && open(x, z), rnd));
   const lots = parkCars(areas.filter(a => a.cls === 'parking'), (x, z) => !open(x, z) || !!drives.get(x, z), rnd); areas.push(...lots.bays); cars.push(...lots.cars);
 }
+const r2 = (v: number) => Math.round(v * 100) / 100;
+// Mapped bus stops, signals, poles and benches, moved from the mapped point to the edge of the nearest street.
+const things: { kind: (typeof THINGS)[number]; x: number; z: number; a: number }[] = [];
+{
+  const lanes = new Mask(H, 0.5); for (const r of surface) if (vehicular(r)) lanes.stroke(r.pts, r.w);
+  const free = (x: number, z: number) => inside(x, z) && !solid.get(x, z) && !lanes.get(x, z) && !paved.some(s => x > s.area[0] && x < s.area[2] && z > s.area[1] && z < s.area[3]);
+  const put = (kind: (typeof THINGS)[number], x: number, z: number, nx: number, nz: number) => { if (free(x, z)) things.push({ kind, x, z, a: Math.round((Math.atan2(-nz, nx) * 180) / Math.PI) }); };
+  for (const m of mapped) {
+    let best = 30, hit = null as null | { r: (typeof surface)[number]; x: number; z: number; dx: number; dz: number };
+    for (const r of surface) if ((m.kind === 'bench' ? true : street(r)) && r.cls !== 'stream' && r.cls !== 'rail' && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(m.x, m.z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), l = Math.hypot(r.pts[k + 2] - r.pts[k], r.pts[k + 3] - r.pts[k + 1]); if (l && q.d < best) { best = q.d; hit = { r, x: q.x, z: q.z, dx: (r.pts[k + 2] - r.pts[k]) / l, dz: (r.pts[k + 3] - r.pts[k + 1]) / l }; } }
+    if (!hit) { if (m.kind === 'pole') put('pole', m.x, m.z, 1, 0); continue; }
+    const { r, dx, dz } = hit, hedge = region.pavements?.hedge && new RegExp(region.pavements.hedge).test(r.name ?? '') ? 1.05 : 0;
+    // Side of the street the point lies on; on the centre line, the right-hand side.
+    const side = best > 0.4 ? Math.sign((m.x - hit.x) * -dz + (m.z - hit.z) * dx) || 1 : 1, ux = -dz * side, uz = dx * side, edge = r.w / 2, at = (o: number, along = 0) => [hit!.x + ux * o + dx * along, hit!.z + uz * o + dz * along] as const;
+    if (m.kind === 'stop') { put('sign', ...at(edge + 0.45 + hedge), -ux, -uz); if (m.shelter) put('shelter', ...at(edge + 2.95 + hedge, -3), -ux, -uz); }
+    else if (m.kind === 'signal') for (const way of r.oneway ? [1] : [1, -1]) {
+      // On the right just behind the crossing; moved on while a side street is in the way.
+      for (const on of [2.8, 5, 8, 11]) { const x = hit.x - dz * way * (edge + 0.5) + dx * way * on, z = hit.z + dx * way * (edge + 0.5) + dz * way * on; if (free(x, z)) { put('signal', x, z, dz * way, -dx * way); break; } }
+    } else { const o = Math.max(best, edge + (m.kind === 'pole' ? 0.5 : 0.7)); put(m.kind, ...at(o), -ux, -uz); }
+  }
+  // Few signals are mapped. Junctions of main streets (by class, or four lanes) inside the play area get signals and zebra crossings too: an estimate.
+  const MAIN = /^(primary|secondary|tertiary)$/, done: number[][] = [];
+  if (region.pavements) for (const [id, l] of legs) {
+    const main = l.filter(q => (MAIN.test(q.r.cls) || q.r.lanes >= 4) && !q.r.bridge); if (main.reduce((n, q) => n + q.n, 0) < 3) continue;
+    const i0 = main[0].r.nodes.indexOf(id), jx = main[0].r.pts[2 * i0], jz = main[0].r.pts[2 * i0 + 1];
+    if (Math.hypot(jx, jz) > region.playRadius || zone.get(jx, jz) || mapped.some(m => m.kind === 'signal' && Math.hypot(m.x - jx, m.z - jz) < 45) || done.some(d => Math.hypot(d[0] - jx, d[1] - jz) < 45)) continue;
+    done.push([jx, jz]); const across = Math.max(...main.map(q => q.r.w));
+    for (const { r } of main) for (const step of [1, -1]) {
+      // Walk along the leg to a point clear of the crossing street.
+      let i = r.nodes.indexOf(id), left = across / 2 + 4.5; 
+      while (i + step >= 0 && i + step < r.nodes.length) {
+        const ax = r.pts[2 * i], az = r.pts[2 * i + 1], bx = r.pts[2 * (i + step)], bz = r.pts[2 * (i + step) + 1], L = Math.hypot(bx - ax, bz - az); if (L < left) { left -= L; i += step; continue; }
+        const ux = (bx - ax) / L, uz = (bz - az) / L, x = ax + ux * left, z = az + uz * left; if (!paved.some(s => x > s.area[0] - 2 && x < s.area[2] + 2 && z > s.area[1] - 2 && z < s.area[3] + 2) && !crossings.some((_, k) => k % 2 === 0 && Math.hypot(crossings[k] - x, crossings[k + 1] - z) < 12)) crossings.push(x, z);
+        // Cars come towards the junction (-u) and keep right.
+        if (!(r.oneway && step === 1)) { const o = r.w / 2 + 0.5, sx = x + ux * 2.8 + uz * o, sz = z + uz * 2.8 - ux * o; put('signal', sx, sz, -uz, ux); }
+        break;
+      }
+    }
+  }
+  // Lane lines stop at crossings, and between a crossing and the junction behind it.
+  for (let i = 0; i < crossings.length; i += 2) {
+    let best = 3, hit: (typeof surface)[number] | null = null, s = 0;
+    for (const r of surface) if (r.cls in WIDTH && !r.bridge) for (let k = 0, run = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(crossings[i], crossings[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]), L = Math.hypot(r.pts[k + 2] - r.pts[k], r.pts[k + 3] - r.pts[k + 1]); if (q.d < best) { best = q.d; hit = r; s = run + L * q.t; } run += L; }
+    if (hit) (hit.gaps ??= []).push(r2(s - 2.6), r2(s + 2.6));
+  }
+  for (const r of surface) if (r.gaps) {
+    const l = Array.from({ length: r.gaps.length / 2 }, (_, i) => [r.gaps![2 * i], r.gaps![2 * i + 1]]).sort((a, b) => a[0] - b[0]), out: number[][] = [];
+    for (const g of l) { const last = out[out.length - 1]; if (last && g[0] - last[1] < 6) last[1] = Math.max(last[1], g[1]); else out.push(g); } r.gaps = out.flat();
+  }
+  const wide = { shelter: 3.4, sign: 0.9, signal: 1.2, pole: 1.2, bench: 1.6 }, crowded = (l: number[]) => { for (let i = l.length - 2; i >= 0; i -= 2) if (things.some(t => Math.hypot(t.x - l[i], t.z - l[i + 1]) < wide[t.kind])) l.splice(i, 2); };
+  for (const l of [planted, shrubs, leafless]) crowded(l);
+}
 // Photographed streets bring their own trees.
 for (const s of paved) { for (const l of [forest, planted]) for (let i = l.length - 2; i >= 0; i -= 2) if (l[i] > s.area[0] && l[i] < s.area[2] && l[i + 1] > s.area[1] && l[i + 1] < s.area[3]) l.splice(i, 2); }
 
 // ---------------------------------------------------------------- chunks
-const r2 = (v: number) => Math.round(v * 100) / 100;
 const chunkOf = (v: number) => Math.max(0, Math.min(NC - 1, Math.floor((v + H) / CS)));
 const chunks: ChunkData[] = [];
 for (let cz = 0; cz < NC; cz++) for (let cx = 0; cx < NC; cx++) {
@@ -512,6 +566,7 @@ for (const c of chains) {
   }
 }
 for (let i = 0; i < cars.length; i += 4) { const c = at(cars[i], cars[i + 1]); (c.cars ??= []).push(Math.round((cars[i] + H - c.cx * CS) * 10), Math.round((cars[i + 1] + H - c.cz * CS) * 10), cars[i + 2], cars[i + 3]); }
+for (const t of things) { const c = at(t.x, t.z); (c.things ??= []).push(THINGS.indexOf(t.kind), Math.round((t.x + H - c.cx * CS) * 10), Math.round((t.z + H - c.cz * CS) * 10), t.a); }
 for (const w of walks) { const o: Walk = { ...w, pts: w.pts.map(r2) }; spread(w.pts, 3, c => (c.walks ??= []).push(o)); }
 for (const s of region.squares ?? []) {
   for (const y of s.yards) spread(y.ring, 0, c => (c.yards ??= []).push(y));
@@ -554,7 +609,7 @@ const uniq = places.filter(p => { const k = `${p.name}|${Math.round(p.x / 40)}|$
 const stats = { buildings: drafts.filter(d => !d.part && !d.id.includes('~')).length, buildingsOverture: drafts.filter(d => d.src === 'overture').length,
   ...Object.fromEntries(Object.entries(heightSources).map(([k, v]) => [`height:${k}`, v])),
   roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
-  treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, shrubs: shrubs.length / 2, parkedCars: cars.length / 4, lamps: lamps.length / 2, places: uniq.length };
+  treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, shrubs: shrubs.length / 2, parkedCars: cars.length / 4, busStops: things.filter(t => t.kind === 'sign').length, signals: things.filter(t => t.kind === 'signal').length, lamps: lamps.length / 2, places: uniq.length };
 const KINDS: BuildingKind[] = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'];
 const skyline: Record<string, number[][]> = {}, tones = [...new Set(drafts.map(d => d.look?.wall ?? wallTone(d)))];
 for (const d of drafts) if (!d.hidden && d.kind !== 'roof' && d.h >= 5)

@@ -11,6 +11,7 @@ import { PhotoModels } from '../buildings/photo.ts';
 import { weatherproof } from '../environment/surface.ts';
 import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, leaves, treeMaterial } from '../environment/vegetation.ts';
 import { CAR, carRing, parkedCars } from '../environment/cars.ts';
+import { streetThings, thingRing } from '../environment/street-things.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
 export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
@@ -45,7 +46,7 @@ export class WorldStreamer {
     });
     for (const id of world.paving ?? []) {
       const m = weatherproof(new THREE.MeshLambertMaterial({ color: 0x8a7a70 }), 'paving'); this.tiles.set(id, m);
-      new THREE.TextureLoader().load(`${url}/photo/pave-${id}.webp`, t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; m.map = t; m.color.set(0xffffff); m.needsUpdate = true; }, undefined, () => { this.errors.push(`paving ${id}`); console.error('paving', id); });
+      new THREE.TextureLoader().load(`${url}/photo/pave-${id}.webp`, t => { t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; m.map = t; m.color.set(0xffffff); this.tintHedges(); m.needsUpdate = true; }, undefined, () => { this.errors.push(`paving ${id}`); console.error('paving', id); });
     }
     this.buildStandIns();
   }
@@ -136,9 +137,11 @@ export class WorldStreamer {
     const [ox, oz] = this.origin(c), y = this.heightIn(c);
     for (const [g, mat] of [[lampGeometry, lampMaterial], [lampHeadGeometry, lampHeadMaterial]] as const) { const l = instances(g, mat, data.lamps, ox, oz, y, { angle: data.lampDirs }); if (l) { group.add(l); if (g === lampHeadGeometry) group.add(halos(l)); } }
     const cars = data.cars ?? []; if (cars.length) group.add(...parkedCars(cars, ox, oz, y));
+    const things = data.things ?? []; if (things.length) group.add(...streetThings(things, ox, oz, y));
     this.chunks.set(c.key, c);
     this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < this.options.treesNear);
     const parked = Array.from({ length: cars.length / 4 }, (_, i): Building => { const x = ox + cars[4 * i] / 10, z = oz + cars[4 * i + 1] / 10, g = y(x, z); return { id: `car~${c.key}~${i}`, src: 'osm', kind: 'other', rings: [carRing(x, z, cars[4 * i + 2])], h: CAR.height, minH: 0, levels: 1, hs: 'est-default', gMin: g, gMean: g }; });
+    for (let i = 0; i < things.length; i += 4) { const x = ox + things[i + 1] / 10, z = oz + things[i + 2] / 10, ring = thingRing(things[i], x, z, things[i + 3]), g = y(x, z); if (ring) parked.push({ id: `thing~${c.key}~${i}`, src: 'osm', kind: 'other', rings: [ring], h: 2.5, minH: 0, levels: 1, hs: 'est-default', gMin: g, gMean: g }); }
     this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings.concat(parked), data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
     this.scene.add(group); this.standIns.get(c.key)!.visible = false;
@@ -168,9 +171,11 @@ export class WorldStreamer {
   }
   setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c);
     // Pavements and squares repeat a pattern at estimated places.
-    for (const m of this.tiles.values()) { m.userData.map ??= m.map; m.map = on ? null : m.userData.map; m.color.set(on ? SOURCE_HEX['est-default'] : m.map ? 0xffffff : 0x8a7a70); m.needsUpdate = true; } this.photos.setSourceView(on); }
+    for (const m of this.tiles.values()) { m.userData.map ??= m.map; m.map = on ? null : m.userData.map; m.color.set(on ? SOURCE_HEX['est-default'] : m.map ? 0xffffff : 0x8a7a70); m.needsUpdate = true; } this.tintHedges(); this.photos.setSourceView(on); }
   setOptions(o: StreamOptions) { const trees = o.trees !== this.options.trees || o.leafy !== this.options.leafy; this.options = o; if (trees) for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
-  setWinter(on: boolean) { if (on === this.winter) return; this.winter = on; for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
+  /** The hedge texture was photographed in winter; in the green season it gets the colour of leaves. */
+  private tintHedges() { const m = this.tiles.get('hedge'); if (m && !this.sourceView && m.map) m.color.set(this.winter ? 0xffffff : 0x9fe070); }
+  setWinter(on: boolean) { if (on === this.winter) return; this.winter = on; this.tintHedges(); for (const c of this.chunks.values()) this.plant(c, c.treesNear); }
   private unload(c: Chunk) {
     this.scene.remove(c.group); (c.group.userData.glow as THREE.Texture).dispose();
     for (const t of c.trees) (t as THREE.InstancedMesh).dispose();
