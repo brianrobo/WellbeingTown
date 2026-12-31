@@ -15,7 +15,7 @@ import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../ge
 export interface BuildingArrays { facade: Facade; position: Float32Array; normal: Float32Array; uv: Float32Array; color: Float32Array; srcColor: Float32Array; index: Uint32Array }
 export interface LabelQuads { position: Float32Array; normal: Float32Array; uv: Float32Array; index: Uint32Array; atlas: ImageBitmap }
 
-export const SOURCE_HEX: Record<HeightSource, number> = { 'osm-height': 0x2fa36b, 'osm-levels': 0x58a7e0, overture: 0x8a6fd1, published: 0x3fb7b0, 'est-neighbour': 0xe8b23a, 'est-default': 0xdd6b4d };
+export const SOURCE_HEX: Record<HeightSource, number> = { 'osm-height': 0x2fa36b, 'osm-levels': 0x58a7e0, overture: 0x8a6fd1, published: 0x3fb7b0, register: 0x2f8f9e, counted: 0xc56fb0, 'est-neighbour': 0xe8b23a, 'est-default': 0xdd6b4d };
 const SOURCE = Object.fromEntries(Object.entries(SOURCE_HEX).map(([k, v]) => [k, srgb(v)])) as Record<HeightSource, RGB>;
 /** Buildings of one numbered complex (8701, 8702, ...) share a colour. */
 const colourKey = (b: Building) => (/^\d{3,4}$/.test(b.name ?? '') ? b.name!.slice(0, -2) : b.id);

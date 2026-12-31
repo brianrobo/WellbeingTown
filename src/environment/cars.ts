@@ -1,6 +1,7 @@
 /** Parked cars: two generic body shapes without makes, plates or badges. Where they stand is invented. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { weatherproof } from './surface.ts';
 
 /** White, greys and black are most of what stands on a Korean car park. */
 const PAINT = [0xe9eae8, 0xe9eae8, 0xdfe1e2, 0xa9adb1, 0x8b9095, 0x4d5257, 0x1c1e21, 0x1c1e21, 0x2f4266, 0x7d2a28];
@@ -9,7 +10,7 @@ type P = [z: number, y: number];
 function hull(profile: P[], half: number, colour: number, inset: (y: number) => number = () => 0) {
   const pos: number[] = [], n = profile.length, c = new THREE.Color(colour), at = (i: number, s: number) => { const [z, y] = profile[i % n]; return [s * (half - inset(y)), y, z]; };
   const mid = profile.reduce((a, p) => [a[0] + p[0] / n, a[1] + p[1] / n], [0, 0]);
-  const tri = (a: number[], b: number[], d: number[]) => pos.push(...a, ...b, ...d);
+  const tri = (a: number[], b: number[], d: number[]) => pos.push(...a, ...d, ...b);
   for (let i = 0; i < n; i++) {
     const a = at(i, 1), b = at(i + 1, 1), d = at(i + 1, -1), e = at(i, -1); tri(a, d, b); tri(a, e, d);
     for (const s of [1, -1]) { const m = [s * (half - inset(mid[1])), mid[1], mid[0]], p = at(i, s), q = at(i + 1, s); if (s > 0) tri(m, p, q); else tri(m, q, p); }
@@ -30,7 +31,7 @@ const SHAPES = [
   shape([[2.3, 0.24], [2.33, 0.62], [2.1, 0.8], [1.1, 0.95], [-1.45, 1], [-2.2, 0.97], [-2.33, 0.75], [-2.3, 0.24]], [[1.15, 0.93], [0.35, 1.4], [-0.9, 1.42], [-1.75, 0.97]], [[0.38, 1.4], [0.3, 1.46], [-0.85, 1.48], [-1, 1.41]], 1.46, 4.66),
   shape([[2.24, 0.3], [2.28, 0.78], [2.05, 0.95], [1.2, 1.07], [-2.1, 1.12], [-2.28, 0.8], [-2.24, 0.3]], [[1.25, 1.05], [0.6, 1.62], [-1.75, 1.63], [-2.15, 1.1]], [[0.63, 1.61], [0.5, 1.7], [-1.75, 1.71], [-1.85, 1.6]], 1.7, 4.56),
 ];
-const paintMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), trimMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+const paintMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'building'), trimMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'building');
 export const CAR = { length: 4.6, width: 1.84, height: 1.5 };
 
 /** cars: x, z in decimetres from (ox, oz), heading, colour number. */

@@ -54,7 +54,9 @@ const BODY: Record<SurfaceKind, string> = {
   // Cards of leaves: shade both faces by the crown's own normals, and let light through from behind.
   leaf: `
   normal=normalize(vNormal); up=dot(normal,normalize((viewMatrix*vec4(0.,1.,0.,0.)).xyz));
-  diffuseColor.rgb*=.82+.36*vn(vW.xz*.9+vW.y*.7);
+  // Bark sits in the corner of the texture: long rough furrows.
+  if(vMapUv.x>.992) diffuseColor.rgb*=.5+.55*vn(vec2((vW.x+vW.z)*14.,vW.y*2.6))+.35*vn(vec2((vW.x-vW.z)*31.,vW.y*7.));
+  else diffuseColor.rgb*=.82+.36*vn(vW.xz*.9+vW.y*.7);
   totalEmissiveRadiance+=diffuseColor.rgb*uSkyCol*.34;
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.3,.29,.28),uSnow*.6);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.92),smoothstep(.0,.55,up+.35*vn(vW.xz*4.)-.25)*uSnow*.92);`,

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { makeProjection } from '../../src/geo/projection.ts';
 
-import type { BuildingKind, BuildingUse, Check, Look, Prop, Yard } from '../../src/geo/types.ts';
+import type { BuildingKind, BuildingUse, Check, HeightSource, Look, Prop, Yard } from '../../src/geo/types.ts';
 
 export interface Region {
   id: string; name: string;
@@ -32,19 +32,21 @@ export interface Region {
 
 /**
  * One entry of the ledger regions/<id>.buildings.json, by map id. Its values win over map data and complex design;
- * `by` names the source of each, `updated` the day of the change. Give no photo names or camera positions: the file is public.
+ * `hs` says where levels or h come from and is required with them (est-default for a guess), `updated` is the day of the change. Give no photo names or camera positions: the file is public.
  */
 export interface LedgerEntry {
   levels?: number; h?: number; kind?: BuildingKind; use?: BuildingUse; name?: string; look?: Partial<Record<keyof Look, unknown>>;
-  check?: Check; updated: string; by?: Record<string, string>; evidence?: string[]; needs?: string[];
+  check?: Check; updated: string; hs?: HeightSource; evidence?: string[]; needs?: string[];
 }
-const FIELDS = ['levels', 'h', 'kind', 'use', 'name', 'look', 'check', 'updated', 'by', 'evidence', 'needs'];
+const HEIGHTS: HeightSource[] = ['osm-height', 'osm-levels', 'overture', 'published', 'register', 'counted', 'est-neighbour', 'est-default'];
+const FIELDS = ['levels', 'h', 'kind', 'use', 'name', 'look', 'check', 'updated', 'hs', 'evidence', 'needs'];
 export function loadLedger(id: string): Map<string, LedgerEntry> {
   const file = path.join('regions', `${id}.buildings.json`); if (!fs.existsSync(file)) return new Map();
   const all = Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, LedgerEntry>);
   for (const [b, e] of all) {
     const odd = Object.keys(e).filter(k => !FIELDS.includes(k)); if (odd.length) throw new Error(`${file}: ${b} has unknown fields ${odd.join(', ')}`);
     if (!/^\d{4}-\d\d-\d\d$/.test(e.updated ?? '')) throw new Error(`${file}: ${b} needs updated: YYYY-MM-DD`);
+    if ((e.levels || e.h) ? !HEIGHTS.includes(e.hs!) : e.hs) throw new Error(`${file}: ${b} needs hs, the source of its height, one of ${HEIGHTS.join(', ')}, together with levels or h`);
   }
   return new Map(all);
 }

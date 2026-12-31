@@ -91,6 +91,10 @@ async function exploring() {
   await p.keyboard.press('b'); await p.keyboard.press('n'); await p.waitForFunction(() => (document.getElementById('map-msg') as HTMLElement).hidden, null, { timeout: 8000 }); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/23-full-map.png` });
   await p.mouse.click(800, 300); const go = await p.isVisible('#map-go'); await p.click('#map-go'); await p.waitForTimeout(200); await ready(p); const c = await p.evaluate(() => __world.player.pos.toArray());
   check('전체 지도에서 고른 곳으로 이동', go && Math.hypot(c[0] - b.p[0], c[2] - b.p[2]) > 60 && !(await p.isVisible('#map-view')), `${Math.hypot(c[0] - b.p[0], c[2] - b.p[2]).toFixed(0)} m`);
+  // Arriving at a block turns the view towards it; the panel must name that block, and close again.
+  await p.evaluate(() => { const [, x, z] = __world.world.numbered.find((q: [string, number, number]) => q[0] === '8204'); __world.player.teleport(x, z, undefined, true, true); }); await p.waitForTimeout(300); await ready(p); await p.waitForTimeout(500);
+  await p.keyboard.press('i'); const name = await p.textContent('#info-name'); await p.screenshot({ path: `${OUT}/24-building-info.png` }); await p.keyboard.press('i');
+  check('I: 화면 가운데 건물 정보', /8204동/.test(name ?? '') && !(await p.isVisible('#info')), name ?? '');
 }
 
 async function skies() {
@@ -136,6 +140,8 @@ async function phone() {
   });
   let bad = await layout(); check('폰 세로: 버튼이 겹치거나 잘리지 않음', !bad.length, bad.join(', ')); await p.screenshot({ path: `${OUT}/10-phone-portrait.png` });
   await p.tap('#menu-btn'); await p.waitForTimeout(200); await p.screenshot({ path: `${OUT}/11-phone-menu.png` }); await p.tap('#menu-btn');
+  await p.tap('#menu-btn'); await p.tap('#info-btn'); await p.waitForTimeout(200); const panel = await p.locator('#info').boundingBox(); await p.screenshot({ path: `${OUT}/13-phone-info.png` }); await p.tap('#info-close');
+  check('폰: 건물 정보 창이 화면 안에 들어옴', !!panel && panel.x >= 0 && panel.x + panel.width <= 390 && panel.y + panel.height <= 844 && !(await p.isVisible('#info')));
   await p.setViewportSize({ width: 844, height: 390 }); await p.waitForTimeout(400);
   bad = await layout(); check('폰 가로: 버튼이 겹치거나 잘리지 않음', !bad.length, bad.join(', ')); await p.screenshot({ path: `${OUT}/12-phone-landscape.png` });
 }
