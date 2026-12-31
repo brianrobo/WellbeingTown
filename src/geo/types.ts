@@ -73,6 +73,8 @@ export interface ChunkData {
   walks?: Walk[]; yards?: Yard[]; props?: Prop[];
   /** Low bushes and leafless trees, same coordinates as the other trees. */
   shrubs?: number[]; treesBare?: number[]; treesPine?: number[];
+  /** Parked cars, all invented: x, z in decimetres as above, heading in degrees, colour number. */
+  cars?: number[];
 }
 /** Raised pavement beside a street: centre line, width, side of the street it lies on (1 right, -1 left of the line), hedge towards the road. */
 export interface Walk { pts: number[]; w: number; side: 1 | -1; hedge?: boolean }

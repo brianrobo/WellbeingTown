@@ -7,7 +7,7 @@ import { WorldStreamer, toGeometry, type StreamOptions } from './streaming/world
 import { buildFar } from './terrain/terrain-mesh.ts';
 import { Environment } from './environment/environment.ts';
 import { Weather, type WeatherKind } from './environment/weather.ts';
-import { weatherproof } from './environment/surface.ts';
+import { surface, weatherproof } from './environment/surface.ts';
 import { lampHeadMaterial } from './environment/vegetation.ts';
 import { Input } from './player/input.ts';
 import { WorldMap } from './ui/worldmap.ts';
@@ -22,8 +22,9 @@ const QUALITY: Record<Quality, StreamOptions & { ratio: number; shadow: number }
   medium: { view: 550, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 0.8, leafy: true, treesNear: 90, ratio: 1.5, shadow: 2048 },
   high: { view: 850, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 1, leafy: true, treesNear: 170, ratio: 2, shadow: 4096 },
 };
-/** Fixed late-spring date; the sun path is computed for the region's coordinates. */
-const DAY_OF_YEAR = 135;
+/** A fixed day in mid-May or early January; the sun path is computed for the region's coordinates. */
+const DAY_OF_YEAR = { green: 135, winter: 5 };
+type Season = keyof typeof DAY_OF_YEAR;
 
 async function main() {
   const params = new URLSearchParams(location.search), id = params.get('region') ?? 'gwanggyo-wellbeing';
@@ -46,7 +47,7 @@ async function main() {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(70, 1, 0.25, 16000);
   const env = new Environment(scene, { ...world.center, utcOffset: world.utcOffset }), facades = new FacadeMaterials(touch ? 1024 : 2048), weather = new Weather(scene, touch ? 2200 : 7000);
   // No land cover is loaded out here: steep ground is assumed wooded, flat ground open.
-  const farArrays = buildFar(world.far.heights, world.far.half, world.far.cell, world.halfExtent), wood = new THREE.Color(0x46592f), plain = new THREE.Color(0x8d9277), c = new THREE.Color();
+  const farArrays = buildFar(world.far.heights, world.far.half, world.far.cell, world.halfExtent), wood = new THREE.Color(0x46592f), plain = new THREE.Color(0x7f8b56), c = new THREE.Color();
   farArrays.color = new Float32Array(farArrays.position.length);
   for (let i = 0; i < farArrays.position.length; i += 3) { const k = Math.min(1, Math.max(0, (0.997 - farArrays.normal[i + 1]) / 0.012)); c.copy(plain).lerp(wood, k); farArrays.color.set([c.r, c.g, c.b], i); }
   const far = new THREE.Mesh(toGeometry(farArrays), weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'land'));
@@ -66,13 +67,17 @@ async function main() {
   // ---- UI
   const hour = $<HTMLInputElement>('hour');
   let lit = -1; const applyNight = () => { if (env.night === lit) return; lit = env.night; facades.setNight(lit); streamer.photos.setNight(lit); lampHeadMaterial.emissiveIntensity = lit * 4; };
+  let season: Season = 'green';
   const setHour = (h: number) => {
     hour.value = String(h); const m = Math.round(h * 60) % 1440;
     $('hour-out').textContent = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-    env.setTime(DAY_OF_YEAR, h); applyNight();
+    env.setTime(DAY_OF_YEAR[season], h); applyNight();
   };
   hour.oninput = () => setHour(Number(hour.value)); setHour(Number(params.get('hour') ?? 10));
   for (const b of document.querySelectorAll<HTMLButtonElement>('#presets button')) b.onclick = () => setHour(Number(b.dataset.h));
+  const setSeason = (s: Season) => { season = s; surface.uWinter.value = s === 'winter' ? 1 : 0; streamer.setWinter(s === 'winter'); setHour(Number(hour.value)); for (const b of document.querySelectorAll<HTMLButtonElement>('#season button')) b.classList.toggle('active', b.dataset.s === s); };
+  for (const b of document.querySelectorAll<HTMLButtonElement>('#season button')) b.onclick = () => setSeason(b.dataset.s as Season);
+  setSeason(params.get('season') === 'winter' ? 'winter' : 'green');
   const setWeather = (k: WeatherKind, instant = false) => { weather.set(k, instant); for (const b of document.querySelectorAll<HTMLButtonElement>('#weather button')) b.classList.toggle('active', b.dataset.w === k); };
   for (const b of document.querySelectorAll<HTMLButtonElement>('#weather button')) b.onclick = () => setWeather(b.dataset.w as WeatherKind);
   setWeather((params.get('weather') ?? 'clear') as WeatherKind, true);
@@ -143,7 +148,7 @@ async function main() {
 
   // ---- hooks used by scripts/verify-*.ts
   (window as unknown as Record<string, unknown>).__world = {
-    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, setHour, setFly, setMode, setView, setWeather, weather, setQuality,
+    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, setHour, setFly, setMode, setView, setWeather, setSeason, weather, setQuality,
     get fps() { return fps; }, get ready() { return !player.waiting && streamer.loading === 0; },
     look(x: number, y: number, z: number, tx: number, ty: number, tz: number) { manual = true; player.pos.x = x; player.pos.z = z; player.pos.y = y; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); },
     release() { manual = false; },

@@ -57,7 +57,7 @@ export const lampHeadMaterial = new THREE.MeshLambertMaterial({ color: 0xe8e4d8,
 
 /** xy: flat decimetre pairs relative to (ox,oz). share < 1 thins the set evenly. */
 export function instances(geo: THREE.BufferGeometry, mat: THREE.Material, xy: number[], ox: number, oz: number, y: (x: number, z: number) => number,
-  opt: { share?: number; vary?: boolean; tint?: boolean; scale?: number; angle?: number[]; pick?: (i: number) => boolean } = {}) {
+  opt: { share?: number; vary?: boolean; tint?: boolean; scale?: number; angle?: number[]; pick?: (i: number) => boolean; tone?: [number, number, number] } = {}) {
   const at: number[] = [];
   for (let i = 0; i < xy.length / 2; i++) { if (opt.pick && !opt.pick(i)) continue; if (opt.share !== undefined && ((i * 0.61803) % 1) >= opt.share) continue; at.push(i); }
   if (!at.length) return null;
@@ -68,7 +68,7 @@ export function instances(geo: THREE.BufferGeometry, mat: THREE.Material, xy: nu
     const s = (opt.scale ?? 1) * (opt.vary ? 0.75 + v * 0.7 : 1); o.scale.set(s, s * (opt.vary ? 0.9 + ((v * 7) % 1) * 0.35 : 1), s);
     o.updateMatrix(); m.setMatrixAt(k, o.matrix);
     // No two trees are quite the same green.
-    if (opt.tint) { const g = 0.84 + ((v * 13) % 1) * 0.3; m.setColorAt(k, tone.setRGB(g * (0.93 + ((v * 29) % 1) * 0.2), g, g * (0.88 + ((v * 17) % 1) * 0.16))); }
+    if (opt.tint) { const g = 0.84 + ((v * 13) % 1) * 0.3, [tr, tg, tb] = opt.tone ?? [1, 1, 1]; m.setColorAt(k, tone.setRGB(g * (0.93 + ((v * 29) % 1) * 0.2) * tr, g * tg, g * (0.88 + ((v * 17) % 1) * 0.16) * tb)); }
   });
   m.computeBoundingSphere();
   return m;

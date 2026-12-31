@@ -187,3 +187,16 @@ test('buildings without a design are drawn by their use, with a wall on every si
     const x = b.rings[0]; assert.equal(sides.size, 4, b.kind); assert.ok(up >= (x[2] - x[0]) * (x[5] - x[1]) - 0.01, `${b.kind} roof ${up}`); assert.ok(top < b.h + 3 && top > b.h - 0.6, `${b.kind} ${top}`);
   }
 });
+test('invented planting and parked cars stay off carriageways, out of houses, and cars do not overlap', () => {
+  const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)), solid = all.flatMap(c => c.buildings.filter(b => !b.part && !b.hidden && b.kind !== 'roof'));
+  const inHouse = (x: number, z: number) => solid.some(b => Math.abs(b.rings[0][0] - x) < 150 && Math.abs(b.rings[0][1] - z) < 150 && inPolygon(x, z, b.rings));
+  const onRoad = (x: number, z: number, m: number) => roads.some(r => { for (let k = 0; k + 3 < r.pts.length; k += 2) if (closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d < r.w / 2 + m) return true; return false; });
+  let cars = 0, bushes = 0;
+  for (const c of all) {
+    const l = c.cars ?? [], at = Array.from({ length: l.length / 4 }, (_, i) => [c.cx * S - H + l[4 * i] / 10, c.cz * S - H + l[4 * i + 1] / 10]);
+    at.forEach(([x, z], i) => { cars++; assert.ok(!inHouse(x, z) && !onRoad(x, z, 0.5), `car at ${x}, ${z}`); for (let j = 0; j < i; j++) assert.ok(Math.hypot(at[j][0] - x, at[j][1] - z) > 1.9, `two cars at ${x}, ${z}`); });
+    // Every twentieth bush is enough to notice a broken mask.
+    const s = c.shrubs ?? []; for (let i = 0; i < s.length; i += 40) { const x = c.cx * S - H + s[i] / 10, z = c.cz * S - H + s[i + 1] / 10; bushes++; assert.ok(!inHouse(x, z) && !onRoad(x, z, 0), `bush at ${x}, ${z}`); }
+  }
+  assert.ok(cars > 300 && bushes > 500);
+});

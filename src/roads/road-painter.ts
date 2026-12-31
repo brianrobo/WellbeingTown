@@ -7,8 +7,8 @@ import { VEHICLE, offsetLine } from './marking-mesh.ts';
 
 type Ctx = OffscreenCanvasRenderingContext2D;
 const AREA_FILL: Record<string, string> = {
-  wood: '#5a6b3c', water: '#4c7389', farmland: '#93895a', grass: '#7f9552', residential: '#8f9a78', commercial: '#a3a097',
-  campus: '#a09d86', park: '#7c9a52', parking: '#6d6e70', playground: '#c08a5c', pitch: '#5d8a58', plaza: '#b9afa0',
+  wood: '#5a6b3c', water: '#4c7389', farmland: '#93895a', grass: '#7f9552', residential: '#78884f', commercial: '#a3a097',
+  campus: '#a09d86', university: '#78884f', park: '#7c9a52', parking: '#6d6e70', playground: '#c08a5c', pitch: '#5d8a58', plaza: '#b9afa0',
 };
 const MAJOR = /^(motorway|trunk|primary|secondary|tertiary)$/;
 const SIDEWALK = /^(primary|secondary|tertiary|residential)$/;
@@ -18,14 +18,17 @@ const PATH_FILL: Record<string, string> = { footway: '#b7ab9b', pedestrian: '#bd
 export function paintGround(chunk: ChunkData, size: number, chunkSize: number, half: number): ImageBitmap {
   const cv = new OffscreenCanvas(size, size), g = cv.getContext('2d')!;
   const s = size / chunkSize, ox = chunk.cx * chunkSize - half, oz = chunk.cz * chunkSize - half;
-  g.fillStyle = '#8b9569';
+  g.fillStyle = '#7f8b56';
   g.fillRect(0, 0, size, size);
   g.setTransform(s, 0, 0, s, -ox * s, -oz * s);
   g.lineJoin = 'round';
-  for (const a of chunk.areas) if (a.cls !== 'apron' && a.cls !== 'lane') paintArea(g, a);
+  for (const a of chunk.areas) if (!/^(apron|court|lane|bed|bay)$/.test(a.cls)) paintArea(g, a);
+  // Planted beds with a soft edge, and the lines between parking bays (all estimated).
+  const beds = chunk.areas.filter(a => a.cls === 'bed'), ringOf = (r: number[]) => { g.beginPath(); g.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i], r[i + 1]); g.closePath(); };
+  for (const a of beds) { ringOf(a.rings[0]); g.fillStyle = '#5b4f3b'; g.fill(); g.lineWidth = 0.7; g.strokeStyle = 'rgba(91,79,59,.45)'; g.stroke(); }
   // Round the blocks: a paved surround, a planted bed at the wall, and paths to the street (all estimated).
-  const outline = (a: Area, w: number, colour: string) => { g.lineWidth = w; g.strokeStyle = colour; g.beginPath(); for (const r of a.rings) { g.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i], r[i + 1]); if (a.cls === 'apron') g.closePath(); } g.stroke(); };
-  g.lineCap = 'round'; for (const [cls, w, colour] of [['apron', 10.6, '#8f8b84'], ['lane', 3.2, '#8f8b84'], ['apron', 10, '#a59f96'], ['lane', 2.6, '#a59f96'], ['apron', 5, '#6f7048']] as const) for (const a of chunk.areas) if (a.cls === cls) outline(a, w, colour);
+  const outline = (a: Area, w: number, colour: string) => { g.lineWidth = w; g.strokeStyle = colour; g.beginPath(); for (const r of a.rings) { g.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i], r[i + 1]); if (a.cls !== 'lane') g.closePath(); } g.stroke(); };
+  g.lineCap = 'round'; for (const [cls, w, colour] of [['court', 5.6, '#8f8b84'], ['court', 5, '#a8a39a'], ['apron', 10.6, '#8f8b84'], ['lane', 3.2, '#8f8b84'], ['apron', 10, '#a59f96'], ['lane', 2.6, '#a59f96'], ['apron', 5, '#6f7048']] as const) for (const a of chunk.areas) if (a.cls === cls) outline(a, w, colour);
 
   const roads = chunk.roads.filter(r => !r.bridge).sort((a, b) => rank(a) - rank(b));
   const line = (r: Road, w: number, colour: string, dash: number[] = [], cap: CanvasLineCap = 'round') => {
@@ -34,7 +37,9 @@ export function paintGround(chunk: ChunkData, size: number, chunkSize: number, h
   };
   for (const r of roads) if (SIDEWALK.test(r.cls)) line(r, r.w + 5.2, '#94685a');
   for (const r of roads) if (VEHICLE.test(r.cls)) line(r, r.w + 0.5, '#c9c6be');
-  for (const r of roads) if (r.cls === 'stream') { line(r, r.w + 3, '#7d7a63'); line(r, r.w, '#54809a'); }
+  // No kerbs along the aisles of a car park.
+  for (const a of chunk.areas) if (a.cls === 'parking') paintArea(g, a);
+  for (const r of roads) if (r.cls === 'stream') { line(r, r.w + 3.4, '#6b7048'); line(r, r.w + 1.4, '#8b8676'); line(r, r.w, '#4f7488'); }
   for (const r of roads) if (!VEHICLE.test(r.cls) && r.cls !== 'stream') {
     if (r.cls === 'rail') {
       line(r, 3.4, '#81776b');
@@ -46,6 +51,7 @@ export function paintGround(chunk: ChunkData, size: number, chunkSize: number, h
     }
   }
   for (const r of roads) if (VEHICLE.test(r.cls)) line(r, r.w, r.cls === 'service' || r.cls === 'living_street' ? '#707071' : '#5d5e61');
+  g.lineWidth = 0.14; g.strokeStyle = '#d6d6d0'; for (const a of chunk.areas) if (a.cls === 'bay') { ringOf(a.rings[0]); g.stroke(); }
   // Close up, buildMarkings() supplies crisp lines; only the distant texture carries painted ones.
   if (s >= 1.9 && s < 3) for (const r of roads) if (VEHICLE.test(r.cls)) paintMarkings(g, r);
   return cv.transferToImageBitmap();
@@ -64,7 +70,7 @@ function trace(g: Ctx, p: number[]) { g.beginPath(); g.moveTo(p[0], p[1]); for (
 function paintArea(g: Ctx, a: Area) {
   g.beginPath();
   for (const r of a.rings) { g.moveTo(r[0], r[1]); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i], r[i + 1]); g.closePath(); }
-  g.fillStyle = AREA_FILL[a.cls] ?? '#8b9569';
+  g.fillStyle = AREA_FILL[a.cls] ?? '#7f8b56';
   g.fill('evenodd');
   if (a.cls === 'pitch') { g.lineWidth = 0.15; g.strokeStyle = '#e8e8e0'; g.stroke(); }
 }
