@@ -16,9 +16,14 @@
     {"match":"^81\\d\\d$","name":"호반베르디움 트라엘","basis":"photo","type":"tower","ends":"stripes","pier":false,"drop":10,"wall":"#efeee6","stone":"#b9b3a8","accent":"#d28a52","dark":"#a8714e","side":"#d9d8cf","stoneFloors":1},
     {"match":"^80\\d\\d$","name":"해모로","basis":"photo","type":"tower","ends":"plain","grid":true,"wall":"#f3f1ea","stone":"#c2bbae","accent":"#e4e0d6","side":"#e6e3da","stoneFloors":2},
     {"match":"^85\\d\\d$","ids":["relation/8381795"],"name":"e편한세상 2차","basis":"guess","type":"tower","wall":"#f0ece2","stone":"#b3a898","accent":"#b59b7c","stoneFloors":2},
-    {"match":"^87\\d\\d$","ids":["relation/8378488"],"name":"호반베르디움","basis":"guess","type":"tower","wall":"#ebe0cc","stone":"#a8957d","accent":"#96785c","stoneFloors":3},
+    {"match":"^87\\d\\d$","ids":["relation/8378488","way/597333744","way/597333746","way/597333749","way/597333750","way/597333752"],"name":"호반베르디움","basis":"guess","type":"tower","wall":"#ebe0cc","stone":"#a8957d","accent":"#96785c","stoneFloors":3},
     {"match":"^88\\d\\d$","name":"대광로제비앙","basis":"guess","type":"tower","wall":"#ede6d8","stone":"#b39a80","accent":"#8f7a66","stoneFloors":1},
-    {"ids":["way/709263841","way/709263842","way/709263843","way/709263844","way/709263845","way/709263846","way/709263847","way/709263848","way/709263849","way/709263850","way/709263851","way/709263852","way/709263853","way/709263854","way/1537251589"],"name":"e편한세상 테라스 이스트힐","basis":"guess","type":"terrace","storeys":4,"wall":"#efebe2","stone":"#a99c8c","terraces":true,"attics":true}
+    {"ids":["way/709263841","way/709263842","way/709263843","way/709263844","way/709263845","way/709263846","way/709263847","way/709263848","way/709263849","way/709263850","way/709263851","way/709263852","way/709263853","way/709263854","way/1537251589"],"name":"e편한세상 테라스 이스트힐","basis":"guess","type":"terrace","storeys":4,"wall":"#efebe2","stone":"#a99c8c","terraces":true,"attics":true},
+    {"site":"way/611795939","minArea":60,"name":"e편한세상 테라스 웨스트힐","basis":"guess","type":"terrace","storeys":4,"wall":"#efebe2","stone":"#a99c8c","terraces":true},
+    {"site":"way/669470972","name":"광교역 참누리포레스트","basis":"guess","type":"tower","storeys":7,"wall":"#eee7da","stone":"#a89a88","accent":"#a58a6c","stoneFloors":1},
+    {"site":"way/669470979","name":"광교시티아이","basis":"guess","type":"tower","grid":true,"ends":"plain","wall":"#e9e6df","stone":"#8f8b85","stoneFloors":1},
+    {"ids":["way/468939154","way/468939155","way/669498386","way/669498387","way/765569952","way/1558341882","way/1558341883","way/669498385","way/469013862","way/469013863"],"name":"대학로 오피스텔·소형 주택","basis":"guess","type":"tower","grid":true,"ends":"plain","wall":"#dcdad5","stone":"#77746f","stoneFloors":2},
+    {"ids":["way/765569947","way/765569960","way/765569961","way/765569962","way/765569963","way/765569964"],"name":"대학4로 소형 공동주택","basis":"guess","type":"tower","grid":true,"ends":"plain","wall":"#cdb9a3","stone":"#8a7a6a","stoneFloors":1}
   ],
   "pavements": { "hedge": "^웰빙타운로$" },
   "squares": [{

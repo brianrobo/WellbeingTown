@@ -1,17 +1,17 @@
 /** Raw downloads -> streamable world: public/world/<region>/{manifest.json, chunks/*.json}. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadRegion } from './lib/region.ts';
+import { loadLedger, loadRegion } from './lib/region.ts';
 import { lineOf, polygonsOf, type OsmElement } from './lib/osm-geometry.ts';
 import { Mask } from './lib/raster.ts';
 import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
-import { SHOP } from '../src/buildings/shape.ts';
+import { SHOP, wallTone } from '../src/buildings/shape.ts';
 import { arcade } from '../src/buildings/villa.ts';
 import { isSolid, propRing } from '../src/buildings/props.ts';
 import { offsetLine } from '../src/roads/marking-mesh.ts';
 import { sampleGrid } from '../src/terrain/heightfield.ts';
 import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../src/geo/polygon.ts';
-import type { Area, Building, BuildingKind, ChunkData, Deck, HeightSource, Manifest, MapData, Place, Road, Walk } from '../src/geo/types.ts';
+import type { Area, Building, BuildingKind, BuildingUse, ChunkData, Deck, HeightSource, Look, Manifest, MapData, Place, Road, Walk } from '../src/geo/types.ts';
 
 const { region, rawDir, outDir, proj } = loadRegion();
 const read = (f: string) => JSON.parse(fs.readFileSync(path.join(rawDir, f), 'utf8'));
@@ -68,7 +68,7 @@ function addBuilding(id: string, src: 'osm' | 'overture', kind: BuildingKind, na
   if (zone.get(c.x, c.z) || rings[0].some((_, i) => i % 2 === 0 && zone.get(rings[0][i], rings[0][i + 1]))) { restrictedDropped++; return; }
   const hs: HeightSource = height ? tagged : levels ? (src === 'osm' ? 'osm-levels' : 'overture') : 'est-default';
   drafts.push({ id, src, kind, name, rings, h: height ?? (levels ? levels * 3 + (kind === 'apartment' ? 1.5 : 0.5) : 0),
-    minH, levels: levels ?? 0, hs, gMin: 0, gMean: 0, part: part || undefined, cx: c.x, cz: c.z, area: Math.abs(signedArea(rings[0])) });
+    ks: kind === 'other' ? undefined : 'tag', minH, levels: levels ?? 0, hs, gMin: 0, gMean: 0, part: part || undefined, cx: c.x, cz: c.z, area: Math.abs(signedArea(rings[0])) });
 }
 for (const e of osm.elements) {
   const t = e.tags;
@@ -76,7 +76,7 @@ for (const e of osm.elements) {
   const lv = num(t['building:levels']), h = num(t.height);
   const minH = num(t.min_height) ?? (num(t['building:min_level']) ?? 0) * 3;
   polygonsOf(e, proj).forEach((rings, i) =>
-    addBuilding(`${e.type}/${e.id}${i ? `#${i}` : ''}`, 'osm', kindOf(t), t.name, rings, h, lv, minH, 'osm-height', !t.building));
+    addBuilding(`${e.type}/${e.id}${i ? `#${i}` : ''}`, 'osm', kindOf(t), t.name ?? (/^\d{2,4}동$/.test(t['addr:unit'] ?? '') ? t['addr:unit'] : undefined), rings, h, lv, minH, 'osm-height', !t.building));
 }
 // An outline whose parts cover most of it is drawn through the parts.
 // The centre of an L or V shape can lie outside it, so equal shapes are matched by centre and area.
@@ -109,6 +109,19 @@ for (const o of overture?.buildings ?? []) {
     footprint.fill(rings);
   }
 }
+// Estates, schools and campuses mapped as areas tell what stands on them.
+const USE: Record<string, BuildingUse> = { school: 'school', kindergarten: 'school', university: 'university', college: 'university', railway: 'plant', residential: 'annex' };
+const sites = osm.elements.flatMap(e => {
+  const t = e.tags, what = !t || e.type === 'node' || t.building ? '' : t.amenity ?? t.landuse ?? '', use = USE[what];
+  return use && t!.name ? polygonsOf(e, proj).map(rings => ({ id: `${e.type}/${e.id}`, name: t!.name, use, rings })) : [];
+});
+for (const d of drafts) {
+  const s = sites.find(q => inPolygon(d.cx, d.cz, q.rings)); if (!s) continue; d.site = s.name;
+  if (d.kind === 'civic' || d.kind === 'commercial') { if (s.use !== 'annex') d.use = s.use; continue; }
+  if (d.kind !== 'other') continue;
+  d.ks = 'site'; d.use = s.use; if (s.use === 'plant') d.kind = 'commercial'; else if (s.use !== 'annex') d.kind = 'civic';
+}
+for (const e of osm.elements) if (e.tags?.building === 'industrial') for (const d of drafts) if (d.id.replace(/#.*/, '') === `${e.type}/${e.id}`) d.use = 'plant';
 // Missing heights: storeys of nearby apartments first, then a default per type and size.
 const known = drafts.filter(d => d.kind === 'apartment' && d.hs === 'osm-height' || d.hs === 'osm-levels');
 for (const d of drafts) if (d.hs === 'est-default') {
@@ -238,10 +251,23 @@ gradeRoads(ground, TN, TC, H, roadMask);
 const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|restaurant|fast_food|bank|pharmacy|clinic|dentist|bar|pub|ice_cream|fuel)$/.test(t.amenity ?? '');
 const hex = (s: string) => parseInt(s.slice(1), 16);
 for (const d of drafts) {
-  const c = region.complexes?.find(q => q.match && new RegExp(q.match).test(d.name ?? '') || q.ids?.includes(d.id.replace(/[#~].*/, ''))); if (!c) continue;
-  const { match: _m, ids: _i, name: _n, basis: _b, storeys, wall, stone, accent, dark, side, ...rest } = c, tone = (s?: string) => s ? hex(s) : undefined; d.kind = 'apartment';
+  const c = region.complexes?.find(q => q.match && new RegExp(q.match).test(d.name ?? '') || q.ids?.includes(d.id.replace(/[#~].*/, '')) || q.site && !d.part && d.area >= (q.minArea ?? 0) && sites.some(s => s.id === q.site && inPolygon(d.cx, d.cz, s.rings))); if (!c) continue;
+  if (c.basis === 'photo') d.check = 'partial'; if (d.use === 'annex') d.use = undefined; d.ks ??= 'site';
+  const { match: _m, ids: _i, site: _s, minArea: _a, name: _n, basis: _b, storeys, wall, stone, accent, dark, side, ...rest } = c, tone = (s?: string) => s ? hex(s) : undefined; d.kind = 'apartment';
   d.look = { ...rest, wall: hex(wall), stone: hex(stone), accent: tone(accent), dark: tone(dark), side: tone(side) }; if (storeys && /^est/.test(d.hs)) { d.levels = storeys; d.h = storeys * 3 + 1.5; d.hs = 'published'; }
 }
+// The ledger has the last word on single buildings.
+const ledger = loadLedger(region.id);
+for (const [id, e] of ledger) {
+  const own = drafts.filter(d => d.id === id); if (!own.length) throw new Error(`ledger: no building ${id} in this world`);
+  for (const d of own) {
+    if (e.kind) { d.kind = e.kind; d.ks = 'tag'; } if (e.use) d.use = e.use; if (e.name) d.name = e.name;
+    if (e.levels || e.h) { d.levels = e.levels ?? Math.max(1, Math.round(e.h! / 3)); d.h = e.h ?? d.levels * 3 + (d.kind === 'apartment' ? 1.5 : 0.5); d.hs = 'published'; }
+    if (e.look) { const own = Object.fromEntries(Object.entries(e.look).map(([k, v]) => [k, typeof v === 'string' && v[0] === '#' ? hex(v) : v])); d.look = { type: 'plain', wall: 0xe9e2d3, stone: 0xb3a898, ...d.look, ...own } as Look; }
+    if (e.check) d.check = e.check; d.note = { updated: e.updated, evidence: e.evidence, needs: e.needs };
+  }
+}
+for (const d of drafts) d.check ??= /^est/.test(d.hs) ? 'guess' : 'partial';
 // Parts of a block share its design.
 for (const d of drafts) if (d.look && !d.part) for (const p of parts) if (!p.look && within(p, d)) { p.look = d.look; p.kind = 'apartment'; }
 for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.tags)) {
@@ -510,9 +536,9 @@ const stats = { buildings: drafts.filter(d => !d.part && !d.id.includes('~')).le
   roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
   treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, lamps: lamps.length / 2, places: uniq.length };
 const KINDS: BuildingKind[] = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'];
-const skyline: Record<string, number[][]> = {}, tones = [...new Set(drafts.flatMap(d => d.look ? [d.look.wall] : []))];
+const skyline: Record<string, number[][]> = {}, tones = [...new Set(drafts.map(d => d.look?.wall ?? wallTone(d)))];
 for (const d of drafts) if (!d.hidden && d.kind !== 'roof' && d.h >= 5)
-  (skyline[`${chunkOf(d.cx)}_${chunkOf(d.cz)}`] ??= []).push([r2(d.gMean), r2(d.h), KINDS.indexOf(d.kind) + 10 * (d.look ? tones.indexOf(d.look.wall) + 1 : 0), ...d.rings[0].map(v => Math.round(v * 10) / 10)]);
+  (skyline[`${chunkOf(d.cx)}_${chunkOf(d.cz)}`] ??= []).push([r2(d.gMean), r2(d.h), KINDS.indexOf(d.kind) + 10 * (tones.indexOf(d.look?.wall ?? wallTone(d)) + 1), ...d.rings[0].map(v => Math.round(v * 10) / 10)]);
 const r1 = (l: number[]) => l.map(v => Math.round(v * 10) / 10), touches = (l: number[]) => { const b = bounds(l); return b.x1 > -H && b.x0 < H && b.z1 > -H && b.z0 < H; };
 const mapData: MapData = {
   roads: surface.filter(r => touches(r.pts)).map(r => ({ cls: r.cls, name: r.name, w: r2(r.w), pts: r1(r.pts) })), areas: areas.filter(a => a.cls !== 'apron' && a.cls !== 'lane' && touches(a.rings[0])).map(a => ({ cls: a.cls, rings: a.rings.map(r1) })),

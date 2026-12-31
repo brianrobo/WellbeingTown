@@ -3,6 +3,10 @@
 /** Where a building's height comes from. The first two rest on surveyed/mapped data; published: storeys stated in press reports. */
 export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'published' | 'est-neighbour' | 'est-default';
 export type BuildingKind = 'apartment' | 'house' | 'commercial' | 'civic' | 'roof' | 'other';
+/** Finer use where the map tells it: school and university by tag or site, plant for depots and factories, annex for small buildings on a housing estate. */
+export type BuildingUse = 'school' | 'university' | 'plant' | 'annex';
+/** How well a building is checked. guess: nothing about its look is known; partial: real storeys or seen on site photos in part; site: main sides checked on site and approved by the owner. */
+export type Check = 'guess' | 'partial' | 'site';
 
 /** How the blocks of one complex are drawn (region file, `complexes`). */
 export interface Look {
@@ -19,7 +23,15 @@ export interface Building {
   id: string;
   src: 'osm' | 'overture';
   kind: BuildingKind;
+  /** Where the kind comes from: a map tag of its own, or the mapped site it stands on. Missing: unknown. */
+  ks?: 'tag' | 'site';
+  use?: BuildingUse;
   name?: string;
+  /** Name of the housing estate, school or campus it stands on. */
+  site?: string;
+  check?: Check;
+  /** From the ledger regions/<id>.buildings.json: last change, what it rests on, what is still missing. */
+  note?: { updated: string; evidence?: string[]; needs?: string[] };
   /** Flat [x,z,...] rings in world metres, not closed; ring 0 is the outline, the rest are holes. */
   rings: number[][];
   h: number; minH: number; levels: number; hs: HeightSource;

@@ -11,6 +11,7 @@ import { fromPan, toPov } from '../src/ui/streetview.ts';
 import { buildPaving, KERB } from '../src/roads/paving-mesh.ts';
 import { centreline } from '../src/buildings/roofline.ts';
 import { closestOnSegment } from '../src/geo/polygon.ts';
+import { loadLedger } from '../scripts/lib/region.ts';
 import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
 
 const near = (a: number, b: number, e: number) => assert.ok(Math.abs(a - b) <= e, `${a} vs ${b}`);
@@ -154,7 +155,7 @@ test('pavements lie a kerb above the ground, never on a carriageway or in a hous
 test('all complexes have their design, and pitched roofs cover the whole block', () => {
   const all = chunksOf().flatMap(c => c.buildings), named = all.filter(b => /^8[0-8]\d\d$/.test(b.name ?? '') && !b.id.includes('~')); assert.ok(named.length >= 74);
   for (const b of named) assert.ok(b.look, b.name);
-  assert.ok(all.filter(b => b.hs === 'published').every(b => b.levels === 4) && all.some(b => b.hs === 'published'));
+  assert.ok(all.filter(b => b.hs === 'published').every(b => b.levels === (b.site === '광교역참누리포레스트' ? 7 : 4)) && all.some(b => b.hs === 'published'));
   for (const b of named.filter(q => q.look!.type === 'villa')) {
     const r = signedArea(b.rings[0]) > 0 ? b.rings[0] : b.rings[0].reduce<number[]>((l, _, i) => i % 2 ? l : [b.rings[0][i], b.rings[0][i + 1], ...l], []), l = centreline(r); assert.ok(l, `no ridge on ${b.name}`);
     for (let i = 0; i < r.length; i += 2) { let best = Infinity; for (let k = 0; k + 1 < l.length; k++) { const q = closestOnSegment(r[i], r[i + 1], l[k].x, l[k].z, l[k + 1].x, l[k + 1].z), s = l[k], side = (r[i] - q.x) * -s.dz + (r[i + 1] - q.z) * s.dx; best = Math.min(best, q.d - Math.max(...[k, k + 1].map(j => side > 0 ? l[j].a : l[j].b))); } assert.ok(best < 0.9, `${b.name} corner ${i / 2} sticks out ${best.toFixed(2)} m`); }
@@ -166,7 +167,23 @@ test('the stairs of the inner square can be climbed and lead up to the next row'
 });
 test('new block designs and site objects have no inside-out faces', () => {
   for (const c of chunksOf()) {
-    const list = c.buildings.filter(b => b.look), h = c.heights.map(v => v / 100), g = (x: number, z: number) => sampleGrid(h, 51, (x + 1250 - c.cx * 250) / 5, (z + 1250 - c.cz * 250) / 5); if (!list.length && !c.props) continue;
+    const list = c.buildings, h = c.heights.map(v => v / 100), g = (x: number, z: number) => sampleGrid(h, 51, (x + 1250 - c.cx * 250) / 5, (z + 1250 - c.cz * 250) / 5); if (!list.length && !c.props) continue;
     for (const m of buildBuildings(list, c.props, g)) { let bad = 0; for (let i = 0; i < m.index.length; i += 3) { const [a, b, d] = [0, 1, 2].map(k => m.index[i + k] * 3), p = m.position, u = [0, 1, 2].map(k => p[b + k] - p[a + k]), v = [0, 1, 2].map(k => p[d + k] - p[a + k]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; if (n[0] * m.normal[a] + n[1] * m.normal[a + 1] + n[2] * m.normal[a + 2] < -1e-3) bad++; } assert.equal(bad, 0, `${m.facade} in ${c.cx}_${c.cz}`); }
+  }
+});
+test('every building says what is known about it, and the ledger names only buildings that exist', () => {
+  const all = chunksOf().flatMap(c => c.buildings).filter(b => !b.id.includes('~') && b.id.includes('/')), ids = new Set(all.map(b => b.id)), ledger = loadLedger('gwanggyo-wellbeing');
+  for (const b of all) { assert.ok(['guess', 'partial', 'site'].includes(b.check!), b.id); if (b.kind === 'other') assert.ok(b.ks !== 'tag', b.id); if (b.check === 'guess') assert.match(b.hs, /^est/); }
+  assert.ok(ledger.size > 0); for (const [id, e] of ledger) { assert.ok(ids.has(id), id); assert.equal(all.find(b => b.id === id)!.note?.updated, e.updated); }
+  // Only the owner can confirm a building; nothing generated may claim it.
+  for (const b of all.filter(b => b.check === 'site')) assert.equal(ledger.get(b.id)?.check, 'site', b.id);
+  assert.ok(all.filter(b => b.site?.includes('웨스트힐') && b.look).length > 30);
+});
+test('buildings without a design are drawn by their use, with a wall on every side and a closed roof', () => {
+  const make = (kind: Building['kind'], use: Building['use'], w: number, d: number, levels: number): Building => ({ ...house([box(0, 0, w, d)]), id: 'way/1', kind, use, levels, h: levels * 3.2 + 0.5 });
+  for (const b of [make('house', undefined, 14, 10, 2), make('other', undefined, 16, 11, 3), make('commercial', undefined, 30, 14, 4), make('commercial', undefined, 60, 25, 10), make('civic', 'school', 70, 14, 4), make('commercial', 'plant', 90, 40, 3), make('other', 'annex', 3, 3, 1)]) {
+    const m = buildBuildings([b]); let up = 0; const sides = new Set<string>(); let top = -Infinity;
+    for (const g of m) for (let i = 0; i < g.index.length; i += 3) { const [p, q, r] = [0, 1, 2].map(k => g.index[i + k] * 3), P = g.position; for (const k of [p, q, r]) top = Math.max(top, P[k + 1]); if (g.normal[p + 1] > 0.3) up += Math.abs((P[q] - P[p]) * (P[r + 2] - P[p + 2]) - (P[r] - P[p]) * (P[q + 2] - P[p + 2])) / 2; else if (g.normal[p + 1] === 0) sides.add([0, 2].map(k => Math.round(g.normal[p + k])).join()); }
+    const x = b.rings[0]; assert.equal(sides.size, 4, b.kind); assert.ok(up >= (x[2] - x[0]) * (x[5] - x[1]) - 0.01, `${b.kind} roof ${up}`); assert.ok(top < b.h + 3 && top > b.h - 0.6, `${b.kind} ${top}`);
   }
 });
