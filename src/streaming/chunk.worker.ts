@@ -33,7 +33,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     const heights = Float32Array.from(data.heights, v => v / 100), n = Math.round(m.chunkSize / m.cell) + 1;
     const terrain = buildTerrain(heights, n, m.cell, data.cx * m.chunkSize - m.half, data.cz * m.chunkSize - m.half, 12);
     const ox = data.cx * m.chunkSize - m.half, oz = data.cz * m.chunkSize - m.half, y = (x: number, z: number) => sampleGrid(heights, n, (x - ox) / m.cell, (z - oz) / m.cell);
-    const buildings = buildBuildings(data.buildings, data.props, y), labels = buildLabels(data.buildings, data.props, y), decks = buildDecks(data.decks);
+    const buildings = buildBuildings(data.buildings, data.props, y), labels = buildLabels(data.buildings, data.props, y), decks = buildDecks(data.decks, y);
     const markings = buildMarkings(data, heights, n, m.cell, ox, oz), paving = buildPaving(data, heights, n, m.cell, ox, oz);
     const ground = paintGround(data, m.ground, m.chunkSize, m.half);
     const glow = paintGlow(data, m.chunkSize), t: Transferable[] = [ground, glow, heights.buffer];

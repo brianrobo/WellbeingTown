@@ -9,6 +9,17 @@ export type RGB = [number, number, number];
 export const srgb = (hex: number): RGB => [16, 8, 0].map(s => Math.pow(((hex >> s) & 255) / 255, 2.2)) as RGB;
 export const hash = (s: string) => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
 export const NO_UV = [0, 0, 0, 0, 0, 0, 0, 0];
+const PALETTE: Record<string, number[]> = {
+  apartment: [0xefe9dd, 0xe9e2d3, 0xf1eee8, 0xe4dccd], house: [0xe9e2d5, 0xb98a6d, 0xd8d3c8, 0xa8745c, 0xf0ede6], commercial: [0xdcdcd9, 0xc8c2b8, 0xe6e2da, 0xb9a48f],
+  school: [0xf0e6d2, 0xeadfcf], university: [0xc4a68c, 0xd6cbb9, 0xb8957c], plant: [0xd3d8da, 0xc6cdd1], civic: [0xe3dccd, 0xd9d2c6, 0xcdb9a0],
+  // Unknown use: the brick, stone and render tones common in low-rise streets.
+  other: [0xe8e2d6, 0xb0785f, 0xcfc8bc, 0x9a6b57, 0xefece6, 0xbfb6aa, 0xc79b7c, 0x8f8a84], roof: [0xb8bdc2],
+};
+/** Wall colour of a building without a design of its own: a guess, steady for each map id. Buildings of one numbered complex share it. */
+export const wallTone = (b: { id: string; kind: string; use?: string; name?: string; levels: number }) => {
+  // Brick belongs to low streets; taller blocks are rendered or clad in pale tones.
+  const p = b.levels > 5 && b.kind !== 'commercial' ? PALETTE.apartment : PALETTE[b.use ?? b.kind] ?? PALETTE[b.kind]; return p[hash(/^\d{3,4}$/.test(b.name ?? '') ? b.name!.slice(0, -2) : b.id) % p.length];
+};
 
 export class Buf {
   p: number[] = []; n: number[] = []; u: number[] = []; c: number[] = []; s: number[] = []; i: number[] = [];

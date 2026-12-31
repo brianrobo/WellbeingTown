@@ -1,8 +1,12 @@
 /** On-disk world format, shared by the build scripts and the runtime. */
 
-/** Where a building's height comes from. The first two rest on surveyed/mapped data; published: storeys stated in press reports. */
-export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'published' | 'est-neighbour' | 'est-default';
+/** Where a building's height comes from. The first two rest on surveyed/mapped data; published: storeys stated in press reports; register: the public building register; counted: storeys counted on site or on the owner's photos. */
+export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'published' | 'register' | 'counted' | 'est-neighbour' | 'est-default';
 export type BuildingKind = 'apartment' | 'house' | 'commercial' | 'civic' | 'roof' | 'other';
+/** Finer use where the map tells it: school and university by tag or site, plant for depots and factories, annex for small buildings on a housing estate. */
+export type BuildingUse = 'school' | 'university' | 'plant' | 'annex';
+/** How well a building is checked. guess: nothing about its look is known; partial: real storeys on a surveyed outline, or seen on site photos in part; site: main sides checked on site and approved by the owner. */
+export type Check = 'guess' | 'partial' | 'site';
 
 /** How the blocks of one complex are drawn (region file, `complexes`). */
 export interface Look {
@@ -19,7 +23,15 @@ export interface Building {
   id: string;
   src: 'osm' | 'overture';
   kind: BuildingKind;
+  /** Where the kind comes from: a map tag of its own, the mapped site or shop it belongs to, or the ledger. Missing: unknown. */
+  ks?: 'tag' | 'site' | 'ledger';
+  use?: BuildingUse;
   name?: string;
+  /** Name of the housing estate, school or campus it stands on. */
+  site?: string;
+  check?: Check;
+  /** From the ledger regions/<id>.buildings.json: last change, what it rests on, what is still missing. */
+  note?: { updated: string; evidence?: string[]; needs?: string[] };
   /** Flat [x,z,...] rings in world metres, not closed; ring 0 is the outline, the rest are holes. */
   rings: number[][];
   h: number; minH: number; levels: number; hs: HeightSource;
@@ -27,6 +39,8 @@ export interface Building {
   gMin: number; gMean: number;
   /** Outline replaced by building:part volumes: collides, but is not drawn. */
   hidden?: boolean;
+  /** What that design rests on: photo = seen on site photos (arrangement still estimated), guess = nothing. */
+  basis?: 'photo' | 'guess';
   /** Design of the complex this block belongs to. */
   look?: Look;
   /** Shops at street level: outward direction, a point on the street, its height and slope, and mapped shops. */
@@ -46,7 +60,7 @@ export interface Road {
 export interface MapData { roads: { cls: string; name?: string; w: number; pts: number[] }[]; areas: Area[]; buildings: number[][]; labels: [string, number, number, boolean][]; numbers: [string, number, number][] }
 export interface Area { cls: string; rings: number[][] }
 /** Bridge deck piece: [x,y,z,...] centre line. */
-export interface Deck { w: number; cls: string; pts: number[] }
+export interface Deck { w: number; cls: string; pts: number[]; lanes?: number; oneway?: boolean }
 export interface ChunkData {
   cx: number; cz: number;
   /** (n+1)^2 heights in centimetres, row-major, north row first. */
@@ -56,11 +70,17 @@ export interface ChunkData {
   treesForest: number[]; treesPlanted: number[]; lamps: number[]; crossings: number[];
   /** Direction of each lamp arm in degrees, and lamps (own and neighbouring) that light this chunk. */
   lampDirs: number[]; glow: number[];
+  /** 1 for lamps beside a path away from traffic: drawn shorter (heights are not mapped). */
+  lampLow?: number[];
   /** Ready-made ground models from site photos, and the level surfaces they add: [x0, z0, x1, z1, height at x0, height at x1]. */
   models?: string[]; floors?: number[][];
   walks?: Walk[]; yards?: Yard[]; props?: Prop[];
   /** Low bushes and leafless trees, same coordinates as the other trees. */
   shrubs?: number[]; treesBare?: number[]; treesPine?: number[];
+  /** Parked cars, all invented: x, z in decimetres as above, heading in degrees, colour number. */
+  cars?: number[];
+  /** Mapped bus stops, signals, utility poles and benches, moved to the edge of the street: kind (THINGS in street-things.ts), x, z in decimetres, direction of the street in degrees. */
+  things?: number[];
 }
 /** Raised pavement beside a street: centre line, width, side of the street it lies on (1 right, -1 left of the line), hedge towards the road. */
 export interface Walk { pts: number[]; w: number; side: 1 | -1; hedge?: boolean }

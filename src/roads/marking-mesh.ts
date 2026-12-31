@@ -79,13 +79,18 @@ export function offsetLine(p: number[], off: number) {
 function crossings(c: ChunkData, ox: number, oz: number, strip: Strip) {
   for (let i = 0; i < c.crossings.length; i += 2) {
     const x = ox + c.crossings[i] / 10, z = oz + c.crossings[i + 1] / 10;
-    let best = 3, dx = 0, dz = 0, w = 0;
-    for (const r of c.roads) if (VEHICLE.test(r.cls) && !r.bridge) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+    let best = 3, dx = 0, dz = 0, w = 0, on: Road | null = null, s = 0;
+    for (const r of c.roads) if (VEHICLE.test(r.cls) && !r.bridge) for (let k = 0, run = 0; k + 3 < r.pts.length; k += 2) {
       const ax = r.pts[k], az = r.pts[k + 1], ex = r.pts[k + 2] - ax, ez = r.pts[k + 3] - az, l = ex * ex + ez * ez;
-      if (!l) continue;
+      if (!l) continue; const from = run; run += Math.sqrt(l);
       const t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l)), d = Math.hypot(x - ax - ex * t, z - az - ez * t);
-      if (d < best) { best = d; w = r.w; dx = ex / Math.sqrt(l); dz = ez / Math.sqrt(l); }
+      if (d < best) { best = d; w = r.w; on = r; s = from + Math.sqrt(l) * t; dx = ex / Math.sqrt(l); dz = ez / Math.sqrt(l); }
     }
     if (w) for (let o = -w / 2 + 0.5; o < w / 2 - 0.3; o += 0.9) strip(x - dz * o - dx * 1.8, z + dx * o - dz * 1.8, x - dz * o + dx * 1.8, z + dx * o + dz * 1.8, 0.45, WHITE);
+    // Stop lines on the right-hand half, except on the side that lies inside a junction.
+    if (on && on.lanes >= 2 && on.cls !== 'service') for (const way of on.oneway ? [1] : [1, -1]) {
+      const back = s - way * 4.4, gaps = on.gaps ?? [], end = on.pts.reduce((l, _, k) => k >= 2 && k % 2 === 0 ? l + Math.hypot(on!.pts[k] - on!.pts[k - 2], on!.pts[k + 1] - on!.pts[k - 1]) : l, 0); if (back < 0 || back > end || gaps.some((g, k) => k % 2 === 0 && back > g && back < gaps[k + 1])) continue;
+      const mx = x - dx * way * 3.9, mz = z - dz * way * 3.9, side = (o: number) => [mx - dz * way * o, mz + dx * way * o] as const, a = side(on.oneway ? 0.3 - w / 2 : 0.3), b = side(w / 2 - 0.3); strip(a[0], a[1], b[0], b[1], 0.4, WHITE);
+    }
   }
 }
