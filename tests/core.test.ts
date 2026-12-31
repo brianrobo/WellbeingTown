@@ -12,6 +12,7 @@ import { buildPaving, KERB } from '../src/roads/paving-mesh.ts';
 import { centreline } from '../src/buildings/roofline.ts';
 import { closestOnSegment } from '../src/geo/polygon.ts';
 import { THINGS } from '../src/environment/street-things.ts';
+import { pickBuilding } from '../src/ui/building-info.ts';
 import { loadLedger } from '../scripts/lib/region.ts';
 import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
 
@@ -211,4 +212,10 @@ test('street furniture stands beside the street, turned towards it, and signals 
     if (kind === 'shelter' && near.gap < 6) assert.ok(Math.cos(a) * near.dx - Math.sin(a) * near.dz > 0, `shelter turned away at ${x}, ${z}`);
   }
   assert.ok(n > 60 && signals > 10);
+});
+test('the building in the middle of the view is the one that is reported', () => {
+  const b = (id: string, x: number, h: number): Building => ({ ...house([box(x, -5, x + 10, 5)]), id, h, gMin: 0, gMean: 0 }), row = [b('back', 60, 30), b('front', 20, 8), b('side', -40, 8)], flatGround = () => 0;
+  const look = (y: number, dx: number, dy: number, ground: (x: number, z: number) => number = flatGround) => { const l = Math.hypot(dx, dy); return pickBuilding(row, { x: 0, y, z: 0 }, { x: dx / l, y: dy / l, z: 0 }, ground)?.id; };
+  assert.equal(look(1.7, 1, 0), 'front'); assert.equal(look(1.7, 1, 0.4), 'back', 'over the low roof'); assert.equal(look(40, 25, -32), 'front', 'down onto a roof'); assert.equal(look(1.7, -1, 0), 'side'); assert.equal(look(1.7, 0, 1), undefined);
+  assert.equal(look(1.7, 1, 0, x => (x > 10 && x < 15 ? 9 : 0)), undefined, 'behind a hill');
 });

@@ -11,6 +11,7 @@ import { surface, weatherproof } from './environment/surface.ts';
 import { lampHeadMaterial } from './environment/vegetation.ts';
 import { Input } from './player/input.ts';
 import { WorldMap } from './ui/worldmap.ts';
+import { BuildingInfo } from './ui/building-info.ts';
 import { StreetView } from './ui/streetview.ts';
 import { Player, type Mode } from './player/controller.ts';
 import { Minimap } from './ui/minimap.ts';
@@ -100,12 +101,14 @@ async function main() {
   street.nearby = (x, z) => roadsNear(streamer.chunks.values(), x, z, 150);
   street.onClose = to => { input.look.x = input.look.y = 0; if (to.moved) { if (player.flying) setMode('walk'); player.teleport(to.x, to.z, to.yaw); } player.yaw = to.yaw; player.pitch = to.pitch; };
   $('b-street').onclick = $('street-btn').onclick = openStreet;
+  const info = new BuildingInfo(scene, () => streamer.chunks.values(), (x, z) => physics.terrain(x, z)), showInfo = () => { toggleMenu(false); document.exitPointerLock?.(); info.open(camera); };
+  $('info-btn').onclick = showInfo;
   input.bind($('b-run'), 'run', true); input.bind($('b-up'), 'up'); input.bind($('b-down'), 'down'); $('b-fly').onclick = () => flip('fly');
   input.onKey = c => {
     if (street.open) { if (c === 'Escape' || c === 'KeyR') street.close(); return; }
-    if (c === 'KeyR') { openStreet(); return; }
+    if (c === 'KeyR') { openStreet(); return; } if (c === 'Escape') info.close();
     if (c === 'KeyN') void bigMap.toggle(); if (c === 'Escape') void bigMap.toggle(false); if (bigMap.open) return;
-    if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
+    if (c === 'KeyI') { if (info.shown) info.close(); else showInfo(); } if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
   };
   $<HTMLSelectElement>('quality').onchange = e => setQuality((e.target as HTMLSelectElement).value as Quality);
   $('source').onclick = () => { const on = !streamer.sourceView; streamer.setSourceView(on); $('source').classList.toggle('active', on); $('legend').hidden = !on; };
@@ -148,7 +151,7 @@ async function main() {
 
   // ---- hooks used by scripts/verify-*.ts
   (window as unknown as Record<string, unknown>).__world = {
-    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, setHour, setFly, setMode, setView, setWeather, setSeason, weather, setQuality,
+    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, info, setHour, setFly, setMode, setView, setWeather, setSeason, weather, setQuality,
     get fps() { return fps; }, get ready() { return !player.waiting && streamer.loading === 0; },
     look(x: number, y: number, z: number, tx: number, ty: number, tz: number) { manual = true; player.pos.x = x; player.pos.z = z; player.pos.y = y; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); },
     release() { manual = false; },
