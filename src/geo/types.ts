@@ -1,11 +1,11 @@
 /** On-disk world format, shared by the build scripts and the runtime. */
 
-/** Where a building's height comes from. The first two rest on surveyed/mapped data; published: storeys stated in press reports. */
-export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'published' | 'est-neighbour' | 'est-default';
+/** Where a building's height comes from. The first two rest on surveyed/mapped data; published: storeys stated in press reports; register: the public building register; counted: storeys counted on site or on the owner's photos. */
+export type HeightSource = 'osm-height' | 'osm-levels' | 'overture' | 'published' | 'register' | 'counted' | 'est-neighbour' | 'est-default';
 export type BuildingKind = 'apartment' | 'house' | 'commercial' | 'civic' | 'roof' | 'other';
 /** Finer use where the map tells it: school and university by tag or site, plant for depots and factories, annex for small buildings on a housing estate. */
 export type BuildingUse = 'school' | 'university' | 'plant' | 'annex';
-/** How well a building is checked. guess: nothing about its look is known; partial: real storeys or seen on site photos in part; site: main sides checked on site and approved by the owner. */
+/** How well a building is checked. guess: nothing about its look is known; partial: real storeys on a surveyed outline, or seen on site photos in part; site: main sides checked on site and approved by the owner. */
 export type Check = 'guess' | 'partial' | 'site';
 
 /** How the blocks of one complex are drawn (region file, `complexes`). */
@@ -23,8 +23,8 @@ export interface Building {
   id: string;
   src: 'osm' | 'overture';
   kind: BuildingKind;
-  /** Where the kind comes from: a map tag of its own, or the mapped site it stands on. Missing: unknown. */
-  ks?: 'tag' | 'site';
+  /** Where the kind comes from: a map tag of its own, the mapped site or shop it belongs to, or the ledger. Missing: unknown. */
+  ks?: 'tag' | 'site' | 'ledger';
   use?: BuildingUse;
   name?: string;
   /** Name of the housing estate, school or campus it stands on. */

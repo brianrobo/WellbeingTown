@@ -13,6 +13,8 @@ import { centreline } from '../src/buildings/roofline.ts';
 import { closestOnSegment } from '../src/geo/polygon.ts';
 import { THINGS } from '../src/environment/street-things.ts';
 import { pickBuilding } from '../src/ui/building-info.ts';
+import * as THREE from 'three';
+import { carRing, parkedCars } from '../src/environment/cars.ts';
 import { loadLedger } from '../scripts/lib/region.ts';
 import type { Building, ChunkData, Manifest } from '../src/geo/types.ts';
 
@@ -135,6 +137,9 @@ test('the photographed street can be walked: kerb, steps and hedge behave like t
 });
 
 const WORLD = 'public/world/gwanggyo-wellbeing', chunksOf = () => (JSON.parse(fs.readFileSync(`${WORLD}/manifest.json`, 'utf8')) as Manifest).chunks.map(k => JSON.parse(fs.readFileSync(`${WORLD}/chunks/${k}.json`, 'utf8')) as ChunkData);
+const uniqueBy = <T>(l: T[], key: (v: T) => string) => [...new Map(l.map(v => [key(v), v])).values()];
+/** Within the width of any of these lines, widened by `more` metres. */
+const onLine = (lines: { w: number; pts: number[] }[], x: number, z: number, more: number) => lines.some(r => { for (let k = 0; k + 3 < r.pts.length; k += 2) if (closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d < r.w / 2 + more) return true; return false; });
 test('pavements lie a kerb above the ground, never on a carriageway or in a house, and hedges leave the brick free', () => {
   // The checks below take the height from the code itself, so hold it against a real kerb (0.15 m measured on site) first.
   assert.ok(KERB >= 0.05 && KERB <= 0.2, `kerb of ${KERB} m`);
@@ -175,8 +180,8 @@ test('new block designs and site objects have no inside-out faces', () => {
 });
 test('every building says what is known about it, and the ledger names only buildings that exist', () => {
   const all = chunksOf().flatMap(c => c.buildings).filter(b => !b.id.includes('~') && b.id.includes('/')), ids = new Set(all.map(b => b.id)), ledger = loadLedger('gwanggyo-wellbeing');
-  for (const b of all) { assert.ok(['guess', 'partial', 'site'].includes(b.check!), b.id); if (b.kind === 'other') assert.ok(b.ks !== 'tag', b.id); if (b.check === 'guess') assert.match(b.hs, /^est/); }
-  assert.ok(ledger.size > 0); for (const [id, e] of ledger) { assert.ok(ids.has(id), id); assert.equal(all.find(b => b.id === id)!.note?.updated, e.updated); }
+  for (const b of all) { assert.ok(['guess', 'partial', 'site'].includes(b.check!), b.id); if (b.kind === 'other') assert.ok(b.ks !== 'tag', b.id); if (b.check === 'guess') assert.ok(/^est/.test(b.hs) || b.src === 'overture', b.id); }
+  assert.ok(ledger.size > 0); for (const [id, e] of ledger) { assert.ok(ids.has(id), id); const b = all.find(b => b.id === id)!; assert.equal(b.note?.updated, e.updated); if (e.hs) assert.equal(b.hs, e.hs); if (e.kind) assert.equal(b.kind, e.kind); }
   // Only the owner can confirm a building; nothing generated may claim it.
   for (const b of all.filter(b => b.check === 'site')) assert.equal(ledger.get(b.id)?.check, 'site', b.id);
   assert.ok(all.filter(b => b.site?.includes('웨스트힐') && b.look).length > 30);
@@ -189,18 +194,42 @@ test('buildings without a design are drawn by their use, with a wall on every si
     const x = b.rings[0]; assert.equal(sides.size, 4, b.kind); assert.ok(up >= (x[2] - x[0]) * (x[5] - x[1]) - 0.01, `${b.kind} roof ${up}`); assert.ok(top < b.h + 3 && top > b.h - 0.6, `${b.kind} ${top}`);
   }
 });
-test('invented planting and parked cars stay off carriageways, out of houses, and cars do not overlap', () => {
-  const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)), solid = all.flatMap(c => c.buildings.filter(b => !b.part && !b.hidden && b.kind !== 'roof'));
-  const inHouse = (x: number, z: number) => solid.some(b => Math.abs(b.rings[0][0] - x) < 150 && Math.abs(b.rings[0][1] - z) < 150 && inPolygon(x, z, b.rings));
-  const onRoad = (x: number, z: number, m: number) => roads.some(r => { for (let k = 0; k + 3 < r.pts.length; k += 2) if (closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d < r.w / 2 + m) return true; return false; });
-  let cars = 0, bushes = 0;
-  for (const c of all) {
-    const l = c.cars ?? [], at = Array.from({ length: l.length / 4 }, (_, i) => [c.cx * S - H + l[4 * i] / 10, c.cz * S - H + l[4 * i + 1] / 10]);
-    at.forEach(([x, z], i) => { cars++; assert.ok(!inHouse(x, z) && !onRoad(x, z, 0.5), `car at ${x}, ${z}`); for (let j = 0; j < i; j++) assert.ok(Math.hypot(at[j][0] - x, at[j][1] - z) > 1.9, `two cars at ${x}, ${z}`); });
-    // Every twentieth bush is enough to notice a broken mask.
-    const s = c.shrubs ?? []; for (let i = 0; i < s.length; i += 40) { const x = c.cx * S - H + s[i] / 10, z = c.cz * S - H + s[i + 1] / 10; bushes++; assert.ok(!inHouse(x, z) && !onRoad(x, z, 0), `bush at ${x}, ${z}`); }
+test('parked cars lie wholly inside car parks, clear of roads, houses and each other; what is drawn is what blocks', () => {
+  const all = chunksOf(), S = 250, H = 1250, roads = uniqueBy(all.flatMap(c => c.roads.filter(r => !r.bridge && r.cls !== 'stream' && r.cls !== 'rail')), r => r.pts.join()), lots = uniqueBy(all.flatMap(c => c.areas.filter(a => a.cls === 'parking')), a => a.rings[0].join()), solid = all.flatMap(c => c.buildings.filter(b => !b.part && b.kind !== 'roof'));
+  const cars = all.flatMap(c => Array.from({ length: (c.cars ?? []).length / 4 }, (_, i) => { const [x, z, deg] = c.cars!.slice(4 * i); return { x: c.cx * S - H + x / 10, z: c.cz * S - H + z / 10, deg }; })).map(c => ({ ...c, ring: carRing(c.x, c.z, c.deg) }));
+  assert.ok(cars.length > 300);
+  const dots = (r: number[]) => Array.from({ length: 4 }, (_, i) => [[r[2 * i], r[2 * i + 1]], [(r[2 * i] + r[(2 * i + 2) % 8]) / 2, (r[2 * i + 1] + r[(2 * i + 3) % 8]) / 2]]).flat();
+  for (const [i, c] of cars.entries()) for (const [x, z] of [...dots(c.ring), [c.x, c.z]]) {
+    // Parking rows are 4.2 m deep at least, a car is 4.6 m long: bumpers may reach 0.5 m over the edge.
+    const k = 0.5 / 2.3, ix = x + (c.x - x) * k, iz = z + (c.z - z) * k; assert.ok(lots.some(l => inPolygon(ix, iz, l.rings)), `car sticks out of its car park at ${x}, ${z}`);
+    assert.ok(!solid.some(b => Math.abs(b.rings[0][0] - x) < 150 && Math.abs(b.rings[0][1] - z) < 150 && inPolygon(x, z, b.rings)), `car in a house at ${x}, ${z}`);
+    assert.ok(!onLine(roads, x, z, -0.3), `car on a road at ${x}, ${z}`);
+    for (let j = 0; j < i; j++) if (Math.hypot(cars[j].x - c.x, cars[j].z - c.z) < 5) assert.ok(!inPolygon(x, z, [cars[j].ring]), `two cars at ${x}, ${z}`);
   }
-  assert.ok(cars > 300 && bushes > 500);
+  // The drawn body against the collision outline, on level ground.
+  const m = new THREE.Matrix4(), v = new THREE.Vector3();
+  for (const deg of [0, 37, 90, 200]) for (const x of [0, 1]) {
+    const [paint] = parkedCars([x, 0, deg, 0], 100, 50, () => 0), ring = carRing(100 + x / 10, 50, deg), p = paint.geometry.attributes.position; paint.getMatrixAt(0, m); let far = 0;
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p as THREE.BufferAttribute, i).applyMatrix4(m); if (!inPolygon(v.x, v.z, [ring])) for (let k = 0, d = Infinity; k < 8; k += 2) { d = Math.min(d, closestOnSegment(v.x, v.z, ring[k], ring[k + 1], ring[(k + 2) % 8], ring[(k + 3) % 8]).d); if (k === 6) far = Math.max(far, d); } }
+    assert.ok(far < 0.06, `car drawn ${far} m outside its outline`);
+    // Outward faces: the signed volume of a closed body is positive, and every normal agrees with its winding.
+    let volume = 0; const q = [0, 1, 2].map(() => new THREE.Vector3()), n = paint.geometry.attributes.normal as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i += 3) { q.forEach((w, k) => w.fromBufferAttribute(p as THREE.BufferAttribute, i + k)); volume += q[0].dot(v.crossVectors(q[1], q[2])) / 6; assert.ok(v.crossVectors(q[1].clone().sub(q[0]), q[2].clone().sub(q[0])).dot(new THREE.Vector3().fromBufferAttribute(n, i)) >= 0); }
+    assert.ok(volume > 3 && volume < 12, `car volume ${volume}`);
+  }
+});
+test('bushes keep off roads, paths, car parks, sports grounds, water, houses and cars', () => {
+  const all = chunksOf(), S = 250, H = 1250; let n = 0; const bad: string[] = [];
+  for (const c of all) {
+    // Everything that reaches into a chunk is stored with it, except cars.
+    const hard = c.areas.filter(a => /^(water|parking|pitch|playground|plaza)$/.test(a.cls)), roads = c.roads.filter(r => !r.bridge), solid = c.buildings.filter(b => !b.part && b.kind !== 'roof'), s = c.shrubs ?? [];
+    for (let i = 0; i < s.length; i += 2) {
+      const x = c.cx * S - H + s[i] / 10, z = c.cz * S - H + s[i + 1] / 10; n++;
+      if (hard.some(a => inPolygon(x, z, a.rings))) bad.push(`area ${x}, ${z}`); else if (onLine(roads, x, z, -0.15)) bad.push(`road ${x}, ${z}`); else if (solid.some(b => inPolygon(x, z, b.rings))) bad.push(`house ${x}, ${z}`);
+    }
+  }
+  // Masks are drawn on a half-metre grid, so a few stand a hand's breadth inside an edge.
+  assert.ok(n > 10_000); assert.ok(bad.length < n * 0.002, `${bad.length} of ${n}: ${bad.slice(0, 5).join(' | ')}`);
 });
 test('street furniture stands beside the street, turned towards it, and signals hang over the lanes they are for', () => {
   const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)); let n = 0, signals = 0;

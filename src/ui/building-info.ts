@@ -6,7 +6,7 @@ import { $ } from './hud.ts';
 
 const KIND: Record<BuildingKind, string> = { apartment: '아파트·공동주택', house: '주택', commercial: '상가·업무', civic: '공공시설', roof: '지붕 구조물', other: '용도 미확인' };
 const USE: Record<BuildingUse, string> = { school: '학교', university: '대학교', plant: '공장·차량기지', annex: '단지 부속 건물' };
-const SOURCE: Record<HeightSource, string> = { 'osm-height': '실제 높이 (지도)', 'osm-levels': '실제 층수 (지도)', overture: 'Overture 자료', published: '공개 기사의 층수', 'est-neighbour': '추정 (주변 건물)', 'est-default': '추정' };
+const SOURCE: Record<HeightSource, string> = { 'osm-height': '실제 높이 (지도)', 'osm-levels': '실제 층수 (지도)', overture: 'Overture 자료', published: '공개 기사의 층수', register: '건축물대장', counted: '현장에서 센 층수', 'est-neighbour': '추정 (주변 건물)', 'est-default': '추정' };
 const CHECK: Record<Check, string> = { guess: '추정', partial: '부분 확인', site: '현장 확인' };
 
 /** First building hit by a ray, looking no further than `reach` metres; ground(x, z) hides what lies behind a hill. */

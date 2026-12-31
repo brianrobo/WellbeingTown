@@ -1,6 +1,7 @@
 /** Bus stops, traffic signals, utility poles and benches. They stand where the map has them; their shapes are generic. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { weatherproof } from './surface.ts';
 
 /** Order of the kind numbers in ChunkData.things. */
 export const THINGS = ['shelter', 'sign', 'signal', 'pole', 'bench'] as const;
@@ -23,7 +24,7 @@ const solid: Record<(typeof THINGS)[number], THREE.BufferGeometry> = {
 /** Panes of the shelter, and the lamps that are lit: green for cars, red for walkers. Signals do not change yet. */
 const panes = join([box(0.03, 1.75, 3.7, -0.62, 1.4, 0, 0xffffff), box(1, 1.75, 0.03, -0.1, 1.4, -1.9, 0xffffff)]);
 const lamps = join([disc(0.13, ARM - 1.25, UP, -0.24, 0x2ee6a0), dye(new THREE.CircleGeometry(0.1, 12).rotateY(Math.PI / 2).translate(0.325, 2.9, 0), 0xff3a2a)]);
-const body = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), glass = new THREE.MeshLambertMaterial({ color: 0xbfd3d6, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false }), light = new THREE.MeshBasicMaterial({ vertexColors: true });
+const body = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), 'building'), glass = new THREE.MeshLambertMaterial({ color: 0xbfd3d6, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false }), light = new THREE.MeshBasicMaterial({ vertexColors: true });
 
 /** things: kind number, x, z in decimetres from (ox, oz), direction of the street in degrees. */
 export function streetThings(things: number[], ox: number, oz: number, y: (x: number, z: number) => number) {

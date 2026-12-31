@@ -4,7 +4,7 @@ import path from 'node:path';
 import { loadLedger, loadRegion } from './lib/region.ts';
 import { lineOf, polygonsOf, type OsmElement } from './lib/osm-geometry.ts';
 import { Mask } from './lib/raster.ts';
-import { parkCars, plantBanks, plantBeds, plantHedges } from './lib/planting.ts';
+import { parkCars, plantBanks, plantBeds, plantHedges, random } from './lib/planting.ts';
 import { applyCuts, bareGround, demSampler, gradeRoads, type Cut } from './lib/terrain-build.ts';
 import { SHOP, wallTone } from '../src/buildings/shape.ts';
 import { arcade } from '../src/buildings/villa.ts';
@@ -23,8 +23,6 @@ const overture = fs.existsSync(path.join(rawDir, 'overture.json')) ? read('overt
 const H = region.halfExtent, CS = region.chunkSize, NC = Math.round((2 * H) / CS);
 const inside = (x: number, z: number) => Math.abs(x) < H && Math.abs(z) < H;
 const num = (s?: string) => { const v = parseFloat(s ?? ''); return Number.isFinite(v) && v > 0 ? v : undefined; };
-let seed = 20260101;
-const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
 // ---------------------------------------------------------------- restricted sites
 // The world is published, so sensitive sites are left blank: nothing inside them is exported.
@@ -254,24 +252,27 @@ const trade = (t: Record<string, string>) => !!t.shop || !!t.office || /^(cafe|r
 const hex = (s: string) => parseInt(s.slice(1), 16);
 for (const d of drafts) {
   const c = region.complexes?.find(q => q.match && new RegExp(q.match).test(d.name ?? '') || q.ids?.includes(d.id.replace(/[#~].*/, '')) || q.site && !d.part && d.area >= (q.minArea ?? 0) && sites.some(s => s.id === q.site && inPolygon(d.cx, d.cz, s.rings))); if (!c) continue;
-  if (c.basis === 'photo') d.check = 'partial'; if (d.use === 'annex') d.use = undefined; d.ks ??= 'site';
+  if (c.basis === 'photo') d.check = 'partial'; if (c.basis === 'guess' && d.src === 'overture') d.check = 'guess'; if (d.use === 'annex') d.use = undefined; d.ks ??= 'site';
   const { match: _m, ids: _i, site: _s, minArea: _a, name: _n, basis: _b, storeys, wall, stone, accent, dark, side, ...rest } = c, tone = (s?: string) => s ? hex(s) : undefined; d.kind = 'apartment';
   d.look = { ...rest, wall: hex(wall), stone: hex(stone), accent: tone(accent), dark: tone(dark), side: tone(side) }; if (storeys && /^est/.test(d.hs)) { d.levels = storeys; d.h = storeys * 3 + 1.5; d.hs = 'published'; }
 }
 // The ledger has the last word on single buildings.
-const ledger = loadLedger(region.id);
+const ledger = loadLedger(region.id), settled = new Set<Draft>();
 for (const [id, e] of ledger) {
   const own = drafts.filter(d => d.id === id); if (!own.length) throw new Error(`ledger: no building ${id} in this world`);
   for (const d of own) {
-    if (e.kind) { d.kind = e.kind; d.ks = 'tag'; } if (e.use) d.use = e.use; if (e.name) d.name = e.name;
-    if (e.levels || e.h) { d.levels = e.levels ?? Math.max(1, Math.round(e.h! / 3)); d.h = e.h ?? d.levels * 3 + (d.kind === 'apartment' ? 1.5 : 0.5); d.hs = 'published'; }
+    if (e.kind) { d.kind = e.kind; d.ks = 'ledger'; settled.add(d); } if (e.use) d.use = e.use; if (e.name) d.name = e.name;
+    const before = d.h;
+    if (e.levels || e.h) { d.levels = e.levels ?? Math.max(1, Math.round(e.h! / 3)); d.h = e.h ?? d.levels * 3 + (d.kind === 'apartment' ? 1.5 : 0.5); d.hs = e.hs!; }
+    // An outline drawn through its parts passes the new height on to them.
+    if (d.h !== before) for (const p of parts) if (within(p, d)) { p.h *= d.h / before; p.minH *= d.h / before; p.levels = Math.max(1, Math.round(p.levels * (d.h / before))); p.hs = d.hs; }
     if (e.look) { const own = Object.fromEntries(Object.entries(e.look).map(([k, v]) => [k, typeof v === 'string' && v[0] === '#' ? hex(v) : v])); d.look = { type: 'plain', wall: 0xe9e2d3, stone: 0xb3a898, ...d.look, ...own } as Look; }
     if (e.check) d.check = e.check; d.note = { updated: e.updated, evidence: e.evidence, needs: e.needs };
   }
 }
 for (const d of drafts) d.check ??= /^est/.test(d.hs) ? 'guess' : 'partial';
 // Parts of a block share its design.
-for (const d of drafts) if (d.look && !d.part) for (const p of parts) if (!p.look && within(p, d)) { p.look = d.look; p.kind = 'apartment'; }
+for (const d of drafts) if (d.look && !d.part) for (const p of parts) if (!p.look && within(p, d)) { p.look = d.look; p.kind = 'apartment'; p.use = undefined; }
 for (const e of osm.elements) if (e.type === 'node' && e.tags?.name && trade(e.tags)) {
   const p = proj.toLocal(e.lat!, e.lon!), edge = (r: number[]) => { let q = 99; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); return q; };
   const d = drafts.find(o => o.look && Math.hypot(o.cx - p.x, o.cz - p.z) < 60 && edge(o.rings[0]) < 4); if (!d) continue;
@@ -371,14 +372,14 @@ for (const e of osm.elements) {
   }
 }
 // Tall unspecified buildings on residential land are apartment blocks.
-for (const d of drafts) if (d.kind === 'other' && d.levels >= 5 && areas.some(a => a.cls === 'residential' && inPolygon(d.cx, d.cz, a.rings))) d.kind = 'apartment';
+for (const d of drafts) if (!settled.has(d) && d.kind === 'other' && d.levels >= 5 && areas.some(a => a.cls === 'residential' && inPolygon(d.cx, d.cz, a.rings))) { d.kind = 'apartment'; d.ks ??= 'site'; }
 // A building with a mapped shop, restaurant or office inside or at its door is commercial.
 for (const e of osm.elements) if (e.type === 'node' && e.tags && trade(e.tags)) {
   const p = proj.toLocal(e.lat!, e.lon!); let best = 9, hit: Draft | null = null;
   for (const d of drafts) if (!d.part && Math.hypot(d.cx - p.x, d.cz - p.z) < 90) { let q = inPolygon(p.x, p.z, d.rings) ? 0 : 99; const r = d.rings[0]; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) q = Math.min(q, closestOnSegment(p.x, p.z, r[j], r[j + 1], r[i], r[i + 1]).d); if (q < best) { best = q; hit = d; } }
-  if (hit && hit.kind !== 'apartment' && hit.kind !== 'civic') hit.kind = 'commercial';
+  if (hit && !settled.has(hit) && hit.kind !== 'apartment' && hit.kind !== 'civic') { hit.kind = 'commercial'; hit.ks ??= 'site'; }
 }
-for (const d of drafts) if (d.kind === 'other' && areas.some(a => a.cls === 'commercial' && inPolygon(d.cx, d.cz, a.rings))) d.kind = 'commercial';
+for (const d of drafts) if (!settled.has(d) && d.kind === 'other' && areas.some(a => a.cls === 'commercial' && inPolygon(d.cx, d.cz, a.rings))) { d.kind = 'commercial'; d.ks ??= 'site'; }
 const order = AREA.map(a => a[0]).concat('plaza');
 areas.sort((a, b) => order.indexOf(a.cls) - order.indexOf(b.cls));
 
@@ -402,7 +403,7 @@ for (const s of paved) for (let i = 0; i < lamps.length; i += 2) if (lamps[i] > 
 const forest: number[] = [], planted: number[] = treeNodes.slice();
 const STEP = 5.5;
 for (let z = -H; z < H; z += STEP) for (let x = -H; x < H; x += STEP) {
-  const px = x + rnd() * STEP, pz = z + rnd() * STEP, r = rnd();
+  const rnd = random(x, z), px = x + rnd() * STEP, pz = z + rnd() * STEP, r = rnd();
   if (!inside(px, pz) || blocked.get(px, pz)) continue;
   const c = cover.get(px, pz);
   if (c === 3 ? r < 0.85 : c === 2 ? r < 0.22 : c === 1 && r < (region.pavements && Math.hypot(px, pz) < region.playRadius ? 0.2 : 0.13)) (c === 3 ? forest : planted).push(px, pz);
@@ -444,7 +445,7 @@ if (region.pavements) {
   }
 }
 // Bushes along the foot of the blocks: invented planting.
-for (const d of drafts) if (d.look && !d.part && !d.id.includes('~') && !d.photo) { const r = signedArea(d.rings[0]) > 0 ? d.rings[0] : null; for (let i = 0; i < d.rings[0].length; i += 2) { const j = (i + 2) % d.rings[0].length, ax = d.rings[0][i], az = d.rings[0][i + 1], dx = d.rings[0][j] - ax, dz = d.rings[0][j + 1] - az, L = Math.hypot(dx, dz), s = r ? 1 : -1; for (let q = 0.8; q < L - 0.6; q += 1.25) { const o = 1.5 + rnd() * 0.8, x = ax + (dx / L) * q + (dz / L) * o * s, z = az + (dz / L) * q - (dx / L) * o * s; if (rnd() < 0.62 && inside(x, z) && !solid.get(x, z) && !d.street) shrubs.push(x, z); } } }
+for (const d of drafts) if (d.look && !d.part && !d.id.includes('~') && !d.photo) { const rnd = random(d.rings[0][0], d.rings[0][1]), r = signedArea(d.rings[0]) > 0 ? d.rings[0] : null; for (let i = 0; i < d.rings[0].length; i += 2) { const j = (i + 2) % d.rings[0].length, ax = d.rings[0][i], az = d.rings[0][i + 1], dx = d.rings[0][j] - ax, dz = d.rings[0][j + 1] - az, L = Math.hypot(dx, dz), s = r ? 1 : -1; for (let q = 0.8; q < L - 0.6; q += 1.25) { const o = 1.5 + rnd() * 0.8, x = ax + (dx / L) * q + (dz / L) * o * s, z = az + (dz / L) * q - (dx / L) * o * s; if (rnd() < 0.62 && inside(x, z) && !solid.get(x, z) && !d.street) shrubs.push(x, z); } } }
 const onWalk = new Mask(H, 0.5); for (const w of walks) onWalk.stroke(w.pts, w.w + 0.6); for (const r of surface) if (vehicular(r)) onWalk.stroke(r.pts, r.w + 1);
 for (const s of region.squares ?? []) { for (const y of s.yards) onWalk.fill([y.ring]); leafless.push(...s.bareTrees); }
 for (let i = street0 - 2; i >= treeNodes.length; i -= 2) if (onWalk.get(planted[i], planted[i + 1])) planted.splice(i, 2);
@@ -468,11 +469,11 @@ if (region.pavements) {
   const open = (x: number, z: number) => inside(x, z) && !solid.get(x, z) && !onWalk.get(x, z) && !keepOut.get(x, z) && !zone.get(x, z);
   const hard = new Mask(H, 0.5); for (const a of areas) if (['water', 'parking', 'pitch', 'playground', 'plaza', 'farmland'].includes(a.cls)) hard.fill(a.rings);
   const drives = new Mask(H, 0.5); for (const r of surface) if (r.cls !== 'stream') drives.stroke(r.pts, r.w + 0.7);
-  const bed = plantBeds((x, z) => estate.get(x, z) === 1 && !blocked.get(x, z) && !off.get(x, z) && open(x, z), reach, rnd);
+  const bed = plantBeds((x, z) => estate.get(x, z) === 1 && !blocked.get(x, z) && !off.get(x, z) && open(x, z), reach);
   areas.push(...bed.beds); shrubs.push(...bed.shrubs); planted.push(...bed.trees);
-  shrubs.push(...plantHedges(surface.filter(r => /^(footway|path|service|pedestrian)$/.test(r.cls) && !r.bridge), (x, z) => estate.get(x, z) === 1 && !hard.get(x, z) && !drives.get(x, z) && !off.get(x, z) && open(x, z), rnd));
-  shrubs.push(...plantBanks(surface.filter(r => r.cls === 'stream'), (x, z) => Math.hypot(x, z) < reach && !hard.get(x, z) && !drives.get(x, z) && open(x, z), rnd));
-  const lots = parkCars(areas.filter(a => a.cls === 'parking'), (x, z) => !open(x, z) || !!drives.get(x, z), rnd); areas.push(...lots.bays); cars.push(...lots.cars);
+  shrubs.push(...plantHedges(surface.filter(r => /^(footway|path|service|pedestrian)$/.test(r.cls) && !r.bridge), (x, z) => estate.get(x, z) === 1 && !hard.get(x, z) && !drives.get(x, z) && !off.get(x, z) && open(x, z)));
+  shrubs.push(...plantBanks(surface.filter(r => r.cls === 'stream'), (x, z) => Math.hypot(x, z) < reach && !hard.get(x, z) && !drives.get(x, z) && open(x, z)));
+  const lots = parkCars(areas.filter(a => a.cls === 'parking'), (x, z) => !open(x, z) || !!drives.get(x, z)); areas.push(...lots.bays); cars.push(...lots.cars);
 }
 const r2 = (v: number) => Math.round(v * 100) / 100;
 // Mapped bus stops, signals, poles and benches, moved from the mapped point to the edge of the nearest street.

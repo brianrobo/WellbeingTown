@@ -36,6 +36,9 @@ export class WorldStreamer {
   private markMaterial = weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }), 'mark');
   private tiles = new Map<string, THREE.MeshLambertMaterial>();
   private x = 0; private z = 0;
+  private invented = new THREE.MeshLambertMaterial({ color: SOURCE_HEX['est-default'] }); private leafSource: THREE.MeshLambertMaterial | null = null;
+  /** Same cut-out leaves in one colour. */
+  private inventedLeaf() { return this.leafSource ??= new THREE.MeshLambertMaterial({ color: SOURCE_HEX['est-default'], map: (leaves().material as THREE.MeshLambertMaterial).map, alphaTest: 0.42, side: THREE.DoubleSide }); }
   private scene: THREE.Scene; private world: Manifest; private url: string; private physics: WorldPhysics; private facades: FacadeMaterials; options: StreamOptions;
   constructor(scene: THREE.Scene, world: Manifest, url: string, physics: WorldPhysics, facades: FacadeMaterials, options: StreamOptions) {
     this.scene = scene; this.world = world; this.url = url; this.physics = physics; this.facades = facades; this.options = options; this.photos = new PhotoModels(url);
@@ -156,17 +159,19 @@ export class WorldStreamer {
     const [ox, oz] = this.origin(c), y = this.heightIn(c), lod = near ? 'near' : 'far', share = this.options.trees;
     const leafy = near && this.options.leafy ? leaves() : null, L = leafy?.trees;
     // In winter broad-leaved trees are bare (far away: grey-brown crowns) and bushes turn brown; pines stay green.
-    const W = this.winter, bare: [number, number, number] = [1.5, 0.66, 2], dry: [number, number, number] = [1.25, 0.82, 0.8];
+    const W = this.winter, bare: [number, number, number] = [1.5, 0.66, 2], dry: [number, number, number] = [1.6, 0.74, 0.8];
     const wild = W && near ? TREES.bare : TREES.broad, street = near && W ? TREES.bare : TREES.broad, tone = W && !near ? bare : undefined;
     c.trees = ([
       [wild, W ? L?.wildBare : L?.wild, c.data.treesForest, 1.35, (i: number) => i % 3 !== 0, tone], [TREES.pine, L?.pine, c.data.treesForest, 1.35, (i: number) => i % 3 === 0, undefined],
       [street, W ? L?.broadBare : L?.broad, c.data.treesPlanted, 0.85, (i: number) => i % 5 !== 0, tone], [TREES.pine, L?.pine, c.data.treesPlanted, 0.85, (i: number) => i % 5 === 0, undefined],
-      [W ? TREES.bare : TREES.broad, W ? L?.broadBare : L?.broad, c.data.treesBare ?? [], W ? 1 : 0.85, () => true, undefined], [TREES.pine, L?.pine, c.data.treesPine ?? [], 1.05, () => true, undefined], [TREES.shrub, L?.shrub, c.data.shrubs ?? [], 1, () => true, W ? dry : undefined],
-    ] as const).flatMap(([t, leaf, xy, scale, pick, hue]) => { const m = instances(leaf ?? t[lod], leaf ? leafy!.material : treeMaterial, xy, ox, oz, y, { share, vary: true, tint: true, scale, pick, tone: hue as [number, number, number] | undefined }); return m ? [m] : []; });
+      [W ? TREES.bare : TREES.broad, W ? L?.broadBare : L?.broad, c.data.treesBare ?? [], W ? 1 : 0.85, () => true, undefined], [TREES.pine, L?.pine, c.data.treesPine ?? [], 1.05, () => true, undefined], [TREES.shrub, L?.shrub, c.data.shrubs ?? [], 1, () => true, W ? dry : undefined, 'bushes'],
+    ] as const).flatMap(([t, leaf, xy, scale, pick, hue, name]) => { const m = instances(leaf ?? t[lod], leaf ? leafy!.material : treeMaterial, xy, ox, oz, y, { share, vary: true, tint: true, scale, pick, tone: hue as [number, number, number] | undefined }); if (m && name) m.name = name; return m ? [m] : []; });
     for (const t of c.trees) { t.castShadow = near; t.matrixAutoUpdate = false; c.group.add(t); }
-    c.treesNear = near;
+    c.treesNear = near; if (this.sourceView) this.paintSource(c);
   }
   private paintSource(c: Chunk) {
+    // Parked cars and bushes are invented: plain orange in the source view.
+    c.group.traverse(o => { if (!(o instanceof THREE.InstancedMesh) || !/^(cars|bushes)$/.test(o.name)) return; const u = o.userData; u.colour ??= o.instanceColor; u.material ??= o.material; o.instanceColor = this.sourceView ? null : u.colour; o.material = this.sourceView ? (u.material.alphaTest ? this.inventedLeaf() : this.invented) : u.material; });
     for (const m of c.buildings) { const u = m.geometry.userData; m.geometry.setAttribute('color', this.sourceView ? u.src : u.color); m.material = this.sourceView ? this.facades.source : this.facades.normal[m.userData.facade as keyof FacadeMaterials['normal']]; }
   }
   setSourceView(on: boolean) { this.sourceView = on; for (const c of this.chunks.values()) this.paintSource(c);
