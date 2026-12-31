@@ -38,6 +38,13 @@ test('no wall can be crossed from any direction, even at flying speed', () => {
     for (let i = 0; i < 60 / step; i++) { p.move(b, -Math.cos(t) * step, -Math.sin(t) * step, 0.35); assert.ok(!inPolygon(b.x, b.z, [box(-10, -5, 10, 5)]), `angle ${a} step ${step}`); }
   }
 });
+test('walls keep the body its own radius away, so the camera never dips into them', () => {
+  const p = flat([house([box(-10, -10, 10, 10)])]);
+  for (let k = 0; k < 24; k++) {
+    const a = (k / 24) * Math.PI * 2, b = { x: Math.sin(a) * 20, y: 0, z: Math.cos(a) * 20 }; for (let i = 0; i < 100; i++) p.move(b, -Math.sin(a) * 0.3, -Math.cos(a) * 0.3, 0.35);
+    const gap = Math.hypot(Math.max(Math.abs(b.x) - 10, 0), Math.max(Math.abs(b.z) - 10, 0)); assert.ok(gap >= 0.349, `${gap.toFixed(3)} m from the wall, coming from ${k * 15} degrees`);
+  }
+});
 test('courtyards are walkable and enclosed', () => {
   const p = flat([house([box(-10, -10, 10, 10), box(-5, -5, 5, 5)])]), b = { x: 0, y: 0, z: 0 };
   p.move(b, 3, 0, 0.35); near(b.x, 3, 1e-6); p.move(b, 20, 0, 0.35); near(b.x, 4.65, 0.01);
