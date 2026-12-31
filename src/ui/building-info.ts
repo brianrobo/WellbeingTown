@@ -1,7 +1,7 @@
 /** Tells what is known about the building in the middle of the view, how well it is checked, and what would improve it. */
 import * as THREE from 'three';
 import type { Building, BuildingKind, BuildingUse, ChunkData, Check, HeightSource } from '../geo/types.ts';
-import { bounds, centroid, inPolygon } from '../geo/polygon.ts';
+import { bounds, centroid, inPolygon, signedArea } from '../geo/polygon.ts';
 import { $ } from './hud.ts';
 
 const KIND: Record<BuildingKind, string> = { apartment: '아파트·공동주택', house: '주택', commercial: '상가·업무', civic: '공공시설', roof: '지붕 구조물', other: '용도 미확인' };
@@ -30,7 +30,8 @@ export function pickBuilding(buildings: Iterable<Building>, o: { x: number; y: n
 
 /** The building a drawn part belongs to, with the storeys and height of its tallest part. */
 export function wholeBuilding(b: Building, all: Building[]): Building {
-  const inside = (p: Building, o: Building) => { const c = centroid(p.rings[0]); return inPolygon(c.x, c.z, o.rings); }, owner = b.part ? all.find(o => o.hidden && !o.id.includes('~') && inside(b, o)) : undefined; if (!owner) return b;
+  // The middle of an L-shaped block lies outside it: an outline of the same size at the same place counts too (as in the build script).
+  const inside = (p: Building, o: Building) => { const c = centroid(p.rings[0]), m = centroid(o.rings[0]), A = Math.abs(signedArea(p.rings[0])), B = Math.abs(signedArea(o.rings[0])); return inPolygon(c.x, c.z, o.rings) || (Math.hypot(c.x - m.x, c.z - m.z) < 1 && Math.abs(A - B) < B * 0.05); }, owner = b.part ? all.find(o => o.hidden && !o.id.includes('~') && inside(b, o)) : undefined; if (!owner) return b;
   const top = all.filter(p => p.part && inside(p, owner)).reduce((a, p) => (p.h > a.h ? p : a), b); return { ...owner, h: top.h, levels: top.levels, hs: top.hs };
 }
 export class BuildingInfo {

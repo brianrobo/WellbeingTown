@@ -159,7 +159,7 @@ for (const e of osm.elements) {
 const surface = raw.filter(r => !r.tunnel);
 const vehicular = (r: Road) => r.cls in WIDTH || r.cls === 'rail';
 
-// Some road bridges are mapped so short that they end at the kerb of the road below, which leaves no room to sink it.
+// Some road bridges are mapped so short that they end at the kerb of the road they cross, which leaves no room to sink it.
 // Such a bridge takes over the first metres of its approach road.
 let bridgesExtended = 0;
 for (const b of surface) if (b.bridge && b.cls in WIDTH) for (const end of [0, 1]) {
@@ -167,7 +167,11 @@ for (const b of surface) if (b.bridge && b.cls in WIDTH) for (const end of [0, 1
   if (joined.length !== 1 || joined[0].bridge || joined[0].cls !== b.cls || joined[0].nodes.length * 2 !== joined[0].pts.length) continue;
   const o = joined[0], first = o.nodes[0] === node; if (!first && o.nodes.at(-1) !== node) continue;
   let need = 0;
-  for (const r of surface) if (r !== b && r !== o && r.layer < b.layer && vehicular(r) && !r.nodes.some(q => b.nodes.includes(q) || o.nodes.includes(q))) for (let k = 0; k + 3 < r.pts.length; k += 2) need = Math.max(need, r.w / 2 + b.w / 2 + 11 - closestOnSegment(ex, ez, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d);
+  const crosses = (r: RawRoad) => { for (let i = 0; i + 3 < b.pts.length; i += 2) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+    const [ax, az, bx, bz] = b.pts.slice(i, i + 4), [px, pz, qx, qz] = r.pts.slice(k, k + 4), D = (bx - ax) * (qz - pz) - (bz - az) * (qx - px); if (Math.abs(D) < 1e-9) continue;
+    const t = ((px - ax) * (qz - pz) - (pz - az) * (qx - px)) / D, u = ((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / D; if (t >= 0 && t <= 1 && u >= 0 && u <= 1) return true;
+  } return false; };
+  for (const r of surface) if (r !== b && r !== o && r.layer < b.layer && vehicular(r) && !r.nodes.some(q => b.nodes.includes(q) || o.nodes.includes(q)) && crosses(r)) for (let k = 0; k + 3 < r.pts.length; k += 2) need = Math.max(need, r.w / 2 + b.w / 2 + 11 - closestOnSegment(ex, ez, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d);
   if (need < 1) continue;
   const line = Array.from({ length: o.nodes.length }, (_, i) => ({ x: o.pts[2 * i], z: o.pts[2 * i + 1], id: o.nodes[i] })); if (!first) line.reverse();
   const taken: typeof line = []; let run = 0, i = 1;
@@ -326,6 +330,19 @@ for (const s of region.squares ?? []) for (const [x0, z0, x1, z1, y, fade] of s.
 for (const c of chains) {
   const n = c.ys.length, a = groundAt(c.pts[0], c.pts[1]) - c.ys[0], b = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]) - c.ys[n - 1], lim = (v: number) => Math.max(c.over ? -1.5 : -4, Math.min(6, v));
   c.ys = c.ys.map((y, i) => y + lim(a) + ((lim(b) - lim(a)) * i) / (n - 1));
+}
+// Banks that would stick out through a deck are cut down to just below it, gently at the ends where the deck meets its road.
+for (const c of chains) {
+  const reach = c.w / 2 + 0.5 + TC * 1.1, b = bounds(c.pts), idx = (v: number) => Math.max(0, Math.min(TN - 1, Math.round((v + H) / TC)));
+  for (let j = idx(b.z0 - reach); j <= idx(b.z1 + reach); j++) for (let i = idx(b.x0 - reach); i <= idx(b.x1 + reach); i++) {
+    const x = i * TC - H, z = j * TC - H; let best = reach, y = NaN, near = 0;
+    for (let k = 0; k + 1 < c.ys.length; k++) {
+      const ax = c.pts[2 * k], az = c.pts[2 * k + 1], dx = c.pts[2 * k + 2] - ax, dz = c.pts[2 * k + 3] - az, l = dx * dx + dz * dz, t = l ? ((x - ax) * dx + (z - az) * dz) / l : 0;
+      if ((k === 0 && t < 0) || (k + 2 === c.ys.length && t > 1)) continue;
+      const u = Math.max(0, Math.min(1, t)), d = Math.hypot(x - ax - dx * u, z - az - dz * u); if (d < best) { best = d; y = c.ys[k] + (c.ys[k + 1] - c.ys[k]) * u; near = Math.min(Math.hypot(x - c.pts[0], z - c.pts[1]), Math.hypot(x - c.pts.at(-2)!, z - c.pts.at(-1)!)); }
+    }
+    const over = ground[j * TN + i] - (y - 0.15); if (over > 0 && over < 4) ground[j * TN + i] -= over * Math.max(0, Math.min(1, (near - 1.5) / 3));
+  }
 }
 
 // Open streams are painted like roads; mapped streams carry no width.

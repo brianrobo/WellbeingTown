@@ -8,6 +8,7 @@ import { WorldPhysics } from '../src/physics/world-physics.ts';
 import { sunPosition } from '../src/environment/sun.ts';
 import { buildBuildings } from '../src/buildings/generator.ts';
 import { fromPan, toPov } from '../src/ui/streetview.ts';
+import { buildDecks } from '../src/roads/deck-mesh.ts';
 import { buildPaving, KERB } from '../src/roads/paving-mesh.ts';
 import { centreline } from '../src/buildings/roofline.ts';
 import { closestOnSegment } from '../src/geo/polygon.ts';
@@ -231,19 +232,36 @@ test('bushes keep off roads, paths, car parks, sports grounds, water, houses and
   // Masks are drawn on a half-metre grid, so a few stand a hand's breadth inside an edge.
   assert.ok(n > 10_000); assert.ok(bad.length < n * 0.002, `${bad.length} of ${n}: ${bad.slice(0, 5).join(' | ')}`);
 });
+test('stops open onto the street, signals are in sight and stand at the three junctions the README names', () => {
+  const all = chunksOf(), S = 250, H = 1250, things = all.flatMap(c => Array.from({ length: (c.things ?? []).length / 4 }, (_, i) => ({ kind: THINGS[c.things![4 * i]], x: c.cx * S - H + c.things![4 * i + 1] / 10, z: c.cz * S - H + c.things![4 * i + 2] / 10, a: c.things![4 * i + 3] * Math.PI / 180 })));
+  const walks = all.flatMap(c => c.walks ?? []), away = (w: { pts: number[] }, x: number, z: number) => { let d = Infinity; for (let k = 0; k + 3 < w.pts.length; k += 2) d = Math.min(d, closestOnSegment(x, z, w.pts[k], w.pts[k + 1], w.pts[k + 2], w.pts[k + 3]).d); return d; };
+  let open = 0; for (const t of things) if (t.kind === 'sign' && walks.some(w => w.hedge && away(w, t.x, t.z) < 12)) { open++; assert.ok(!walks.some(w => w.hedge && away(w, t.x, t.z) < 4), `hedge at the stop ${t.x}, ${t.z}`); assert.ok(walks.some(w => !w.hedge && away(w, t.x, t.z) < 2.5), `no pavement at the stop ${t.x}, ${t.z}`); }
+  assert.ok(open > 1, `${open} stops beside hedges`);
+  const trees = all.flatMap(c => [c.treesPlanted, c.treesBare ?? []].flatMap(l => Array.from({ length: l.length / 2 }, (_, i) => [c.cx * S - H + l[2 * i] / 10, c.cz * S - H + l[2 * i + 1] / 10]))), junctions: number[][] = [];
+  for (const t of things) if (t.kind === 'signal' && Math.hypot(t.x, t.z) < 900) {
+    const f = [Math.sin(t.a), Math.cos(t.a)]; assert.ok(!trees.some(q => { const dx = q[0] - t.x, dz = q[1] - t.z, on = dx * f[0] + dz * f[1]; return on > -19 && on < 1 && Math.abs(dx * f[1] - dz * f[0]) < 3.8; }), `tree before the signal ${t.x}, ${t.z}`);
+    if (!junctions.some(j => Math.hypot(j[0] - t.x, j[1] - t.z) < 60)) junctions.push([t.x, t.z]);
+  }
+  assert.equal(junctions.length, 3); assert.match(fs.readFileSync('README.md', 'utf8'), /교차로 3곳/);
+});
 test('road bridges in the play area meet their roads and clear the streets below', () => {
   const all = chunksOf(), index = new Map(all.map(c => [`${c.cx}_${c.cz}`, c])), groundOf = (x: number, z: number) => { const cx = Math.floor((x + 1250) / 250), cz = Math.floor((z + 1250) / 250); return sampleGrid(index.get(`${cx}_${cz}`)!.heights, 51, (x + 1250 - cx * 250) / 5, (z + 1250 - cz * 250) / 5) / 100; };
   const ways = all.flatMap(c => c.roads.filter(r => /^(trunk|primary|secondary|tertiary|residential)$/.test(r.cls) && !r.bridge));
-  let ends = 0, clear = 0;
+  let ends = 0, clear = 0, sides = 0;
   for (const c of all) for (const d of c.decks) if (/^(trunk|primary|secondary|tertiary|residential)$/.test(d.cls)) {
     for (const [x, y, z] of [d.pts.slice(0, 3), d.pts.slice(-3)]) if (Math.hypot(x, z) < 900 && ways.some(r => Math.min(Math.hypot(r.pts[0] - x, r.pts[1] - z), Math.hypot(r.pts.at(-2)! - x, r.pts.at(-1)! - z)) < 0.3)) { ends++; assert.ok(Math.abs(y - groundOf(x, z)) < 0.9, `step of ${(y - groundOf(x, z)).toFixed(1)} m at the end of a bridge at ${x}, ${z}`); }
+    // The bank never sticks out through the deck, and a side high above the ground has its wall and rail.
+    const v = buildDecks([d], groundOf)!.position, n = d.pts.length / 3, across = (i: number) => { const a = Math.max(0, i - 1) * 3, b = Math.min(n - 1, i + 1) * 3, dx = d.pts[b] - d.pts[a], dz = d.pts[b + 2] - d.pts[a + 2], l = Math.hypot(dx, dz) || 1; return [-dz / l * d.w / 2, dx / l * d.w / 2]; };
+    for (let i = 0; i < n; i++) { const [x, y, z] = d.pts.slice(3 * i, 3 * i + 3), o = across(i); if (Math.hypot(x, z) > 900) continue;
+      for (const q of [-0.9, -0.4, 0, 0.4, 0.9]) assert.ok(groundOf(x + o[0] * q, z + o[1] * q) - y - 0.1 < 0.3, `ground over the deck at ${x}, ${z}`);
+      for (const q of [-1, 1]) if (y - groundOf(x + o[0] * q, z + o[1] * q) > 0.6) { sides++; let wall = false; for (let k = 0; k < v.length && !wall; k += 3) wall = Math.abs(v[k + 1] - y - 0.95) < 0.02 && Math.hypot(v[k] - x - o[0] * q, v[k + 2] - z - o[1] * q) < 0.02; assert.ok(wall, `open side at ${x}, ${z}`); } }
     for (let i = 0; i + 5 < d.pts.length; i += 3) for (const r of ways) if (r.cls !== d.cls) for (let k = 0; k + 3 < r.pts.length; k += 2) {
       const [ax, ay, az, bx, by, bz] = d.pts.slice(i, i + 6), [px, pz, qx, qz] = r.pts.slice(k, k + 4), D = (bx - ax) * (qz - pz) - (bz - az) * (qx - px); if (Math.abs(D) < 1e-9) continue;
       const t = ((px - ax) * (qz - pz) - (pz - az) * (qx - px)) / D, u = ((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / D; if (t < 0 || t > 1 || u < 0 || u > 1) continue;
       const x = ax + (bx - ax) * t, z = az + (bz - az) * t; if (Math.hypot(x, z) > 900) continue; clear++; const room = ay + (by - ay) * t - 0.9 - groundOf(x, z); assert.ok(room > 3.5, `only ${room.toFixed(1)} m below the bridge at ${x.toFixed(0)}, ${z.toFixed(0)}`);
     }
   }
-  assert.ok(ends > 6 && clear >= 6, `${ends} ${clear}`);
+  assert.ok(ends > 6 && clear >= 6 && sides > 40, `${ends} ${clear} ${sides}`);
 });
 test('street furniture stands beside the street, turned towards it, and signals hang over the lanes they are for', () => {
   const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)); let n = 0, signals = 0; const solid = all.flatMap(c => c.buildings.filter(b => !b.part && !b.hidden && b.kind !== 'roof'));
@@ -277,5 +295,7 @@ test('the building in the middle of the view is the one that is reported', () =>
   // A block drawn through parts is reported as one building with the storeys of its tallest part.
   const outline = { ...b('block', 100, 45), hidden: true, levels: 14 }, low = { ...b('low', 100, 3.5), part: true, levels: 1, hs: 'osm-levels' as const, rings: [box(100, -5, 104, 5)] }, high = { ...b('high', 104, 9.5), part: true, levels: 3, hs: 'osm-levels' as const, rings: [box(104, -5, 110, 5)] };
   const seen = pickBuilding([outline, low, high], { x: 90, y: 1.7, z: 0 }, { x: 1, y: 0, z: 0 }, flatGround)!; assert.equal(seen.id, 'low'); const whole = wholeBuilding(seen, [outline, low, high]); assert.deepEqual([whole.id, whole.levels, whole.h, whole.hs], ['block', 3, 9.5, 'osm-levels']);
+  // Real L-shaped blocks, whose middle lies outside their outline, keep their names.
+  for (const name of ['8201', '8202', '8204']) { const c = chunksOf().find(q => q.buildings.some(k => k.name === name))!, o = c.buildings.find(k => k.name === name)!; if (o.hidden) assert.ok(c.buildings.some(k => k.part && wholeBuilding(k, c.buildings).id === o.id), name); }
   assert.equal(look(1.7, 1, 0, x => (x > 10 && x < 15 ? 9 : 0)), undefined, 'behind a hill');
 });
