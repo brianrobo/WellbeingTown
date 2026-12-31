@@ -1,6 +1,6 @@
 # 광교 웰빙타운 3D 월드: 작업 규칙
 
-구조, 데이터 출처, 실제 값과 추정 값, 검증 방법은 [README.md](README.md)에 있다. 작업 목록과 상태는 [docs/TASKS.md](docs/TASKS.md), 결정과 이유는 [docs/DECISIONS.md](docs/DECISIONS.md)에 있다. 새 세션은 이 세 문서를 읽고 시작한다. 사용자에게는 한국어로 답한다.
+구조, 데이터 출처, 실제 값과 추정 값, 검증 방법은 [README.md](README.md)에 있다. 작업 목록과 상태는 [docs/TASKS.md](docs/TASKS.md), 결정과 이유는 [docs/DECISIONS.md](docs/DECISIONS.md), 자료 우선순위와 완료 기준은 [docs/STRATEGY.md](docs/STRATEGY.md)에 있다. 새 세션은 이 문서들을 읽고 시작한다. 사용자에게는 한국어로 답한다.
 
 ## 반드시 지킬 것
 

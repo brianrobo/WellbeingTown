@@ -167,6 +167,7 @@ npm run verify:browser   # 개발 서버를 켠 상태에서 Chrome으로 조작
 npm run verify:map       # 3D 건물과 OSM 공식 지도 비교 (verify:browser 다음에 실행)
 node scripts/verify/views.ts --only=g82,plaza    # 정해 둔 시점의 화면 저장. 페이지 오류가 있으면 실패 (개발 서버 필요, 다른 주소는 WORLD_URL)
 node scripts/verify/images.ts sheet a.jpg b.jpg  # 이미지를 한 장에 모아 비교. colour는 평균 색 (sharp 필요)
+node scripts/verify/coverage.ts                  # 자동 구축 완료 기준을 얼마나 채웠는지
 node scripts/verify/plan.ts                      # 동 번호와 층수를 적은 배치도 (sharp 필요)
 ```
 
@@ -174,7 +175,7 @@ node scripts/verify/plan.ts                      # 동 번호와 층수를 적�
 
 ## 진행 상황
 
-작업 목록과 상태는 [docs/TASKS.md](docs/TASKS.md), 결정과 이유는 [docs/DECISIONS.md](docs/DECISIONS.md), 작업 규칙은 [CLAUDE.md](CLAUDE.md)에 있습니다.
+자료 우선순위와 완료 기준은 [docs/STRATEGY.md](docs/STRATEGY.md), 작업 목록과 상태는 [docs/TASKS.md](docs/TASKS.md), 결정과 이유는 [docs/DECISIONS.md](docs/DECISIONS.md), 작업 규칙은 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
 구현됨
 - [x] Phase 1: 데이터 수집, 실제 건물·도로·지형, 자동 생성, 브라우저 실행
