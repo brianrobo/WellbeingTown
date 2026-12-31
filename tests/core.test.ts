@@ -126,6 +126,8 @@ test('the photographed street can be walked: kerb, steps and hedge behave like t
 
 const WORLD = 'public/world/gwanggyo-wellbeing', chunksOf = () => (JSON.parse(fs.readFileSync(`${WORLD}/manifest.json`, 'utf8')) as Manifest).chunks.map(k => JSON.parse(fs.readFileSync(`${WORLD}/chunks/${k}.json`, 'utf8')) as ChunkData);
 test('pavements lie a kerb above the ground, never on a carriageway or in a house, and hedges leave the brick free', () => {
+  // The checks below take the height from the code itself, so hold it against a real kerb (0.15 m measured on site) first.
+  assert.ok(KERB >= 0.05 && KERB <= 0.2, `kerb of ${KERB} m`);
   let tested = 0, hedges = 0;
   for (const c of chunksOf()) {
     if (!c.walks) continue; const ox = c.cx * 250 - 1250, oz = c.cz * 250 - 1250, h = c.heights.map(v => v / 100), p = new WorldPhysics(1250, 250, 5); p.add(`${c.cx}_${c.cz}`, c.cx, c.cz, h, c.buildings, c.decks, c.floors, c.walks);
