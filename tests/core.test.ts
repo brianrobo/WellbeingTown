@@ -231,6 +231,20 @@ test('bushes keep off roads, paths, car parks, sports grounds, water, houses and
   // Masks are drawn on a half-metre grid, so a few stand a hand's breadth inside an edge.
   assert.ok(n > 10_000); assert.ok(bad.length < n * 0.002, `${bad.length} of ${n}: ${bad.slice(0, 5).join(' | ')}`);
 });
+test('road bridges in the play area meet their roads and clear the streets below', () => {
+  const all = chunksOf(), index = new Map(all.map(c => [`${c.cx}_${c.cz}`, c])), groundOf = (x: number, z: number) => { const cx = Math.floor((x + 1250) / 250), cz = Math.floor((z + 1250) / 250); return sampleGrid(index.get(`${cx}_${cz}`)!.heights, 51, (x + 1250 - cx * 250) / 5, (z + 1250 - cz * 250) / 5) / 100; };
+  const ways = all.flatMap(c => c.roads.filter(r => /^(trunk|primary|secondary|tertiary|residential)$/.test(r.cls) && !r.bridge));
+  let ends = 0, clear = 0;
+  for (const c of all) for (const d of c.decks) if (/^(trunk|primary|secondary|tertiary|residential)$/.test(d.cls)) {
+    for (const [x, y, z] of [d.pts.slice(0, 3), d.pts.slice(-3)]) if (Math.hypot(x, z) < 900 && ways.some(r => Math.min(Math.hypot(r.pts[0] - x, r.pts[1] - z), Math.hypot(r.pts.at(-2)! - x, r.pts.at(-1)! - z)) < 0.3)) { ends++; assert.ok(Math.abs(y - groundOf(x, z)) < 0.9, `step of ${(y - groundOf(x, z)).toFixed(1)} m at the end of a bridge at ${x}, ${z}`); }
+    for (let i = 0; i + 5 < d.pts.length; i += 3) for (const r of ways) if (r.cls !== d.cls) for (let k = 0; k + 3 < r.pts.length; k += 2) {
+      const [ax, ay, az, bx, by, bz] = d.pts.slice(i, i + 6), [px, pz, qx, qz] = r.pts.slice(k, k + 4), D = (bx - ax) * (qz - pz) - (bz - az) * (qx - px); if (Math.abs(D) < 1e-9) continue;
+      const t = ((px - ax) * (qz - pz) - (pz - az) * (qx - px)) / D, u = ((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / D; if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      const x = ax + (bx - ax) * t, z = az + (bz - az) * t; if (Math.hypot(x, z) > 900) continue; clear++; const room = ay + (by - ay) * t - 0.9 - groundOf(x, z); assert.ok(room > 3.5, `only ${room.toFixed(1)} m below the bridge at ${x.toFixed(0)}, ${z.toFixed(0)}`);
+    }
+  }
+  assert.ok(ends > 6 && clear >= 6, `${ends} ${clear}`);
+});
 test('street furniture stands beside the street, turned towards it, and signals hang over the lanes they are for', () => {
   const all = chunksOf(), S = 250, H = 1250, roads = all.flatMap(c => c.roads.filter(r => /^(primary|secondary|tertiary|residential|unclassified)$/.test(r.cls) && !r.bridge)); let n = 0, signals = 0; const solid = all.flatMap(c => c.buildings.filter(b => !b.part && !b.hidden && b.kind !== 'roof'));
   const nearest = (x: number, z: number) => { let best = { gap: Infinity, dx: 0, dz: 0 }; for (const r of roads) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d - r.w / 2 < best.gap) best = { gap: q.d - r.w / 2, dx: q.x - x, dz: q.z - z }; } return best; };

@@ -159,6 +159,26 @@ for (const e of osm.elements) {
 const surface = raw.filter(r => !r.tunnel);
 const vehicular = (r: Road) => r.cls in WIDTH || r.cls === 'rail';
 
+// Some road bridges are mapped so short that they end at the kerb of the road below, which leaves no room to sink it.
+// Such a bridge takes over the first metres of its approach road.
+let bridgesExtended = 0;
+for (const b of surface) if (b.bridge && b.cls in WIDTH) for (const end of [0, 1]) {
+  const node = end ? b.nodes.at(-1) : b.nodes[0], ex = b.pts.at(end ? -2 : 0)!, ez = b.pts.at(end ? -1 : 1)!, joined = surface.filter(o => o !== b && o.nodes.includes(node!));
+  if (joined.length !== 1 || joined[0].bridge || joined[0].cls !== b.cls || joined[0].nodes.length * 2 !== joined[0].pts.length) continue;
+  const o = joined[0], first = o.nodes[0] === node; if (!first && o.nodes.at(-1) !== node) continue;
+  let need = 0;
+  for (const r of surface) if (r !== b && r !== o && r.layer < b.layer && vehicular(r) && !r.nodes.some(q => b.nodes.includes(q) || o.nodes.includes(q))) for (let k = 0; k + 3 < r.pts.length; k += 2) need = Math.max(need, r.w / 2 + b.w / 2 + 11 - closestOnSegment(ex, ez, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]).d);
+  if (need < 1) continue;
+  const line = Array.from({ length: o.nodes.length }, (_, i) => ({ x: o.pts[2 * i], z: o.pts[2 * i + 1], id: o.nodes[i] })); if (!first) line.reverse();
+  const taken: typeof line = []; let run = 0, i = 1;
+  for (; i < line.length; i++) { if (run >= need) break; const L = Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z); if (run + L > need + 5) { const t = (need - run) / L; taken.push({ x: line[i - 1].x + (line[i].x - line[i - 1].x) * t, z: line[i - 1].z + (line[i].z - line[i - 1].z) * t, id: -(b.id * 2 + end) }); break; } run += L; taken.push(line[i]); }
+  if (i >= line.length || taken.slice(0, -1).some(q => surface.some(r => r !== o && r.nodes.includes(q.id)))) continue;
+  const rest = [taken.at(-1)!, ...line.slice(i)]; if (!first) rest.reverse();
+  o.pts = rest.flatMap(q => [q.x, q.z]); o.nodes = rest.map(q => q.id); if (!end) taken.reverse();
+  const pts = taken.flatMap(q => [q.x, q.z]), ids = taken.map(q => q.id);
+  b.pts = end ? [...b.pts, ...pts] : [...pts, ...b.pts]; b.nodes = end ? [...b.nodes, ...ids] : [...ids, ...b.nodes]; bridgesExtended++;
+}
+
 // Lane lines stop where another street joins or crosses.
 const legs = new Map<number, { r: RawRoad; n: number }[]>();
 const street = (r: Road) => r.cls in WIDTH && r.cls !== 'service';
@@ -190,7 +210,7 @@ const groundAt = (x: number, z: number) => sampleGrid(ground, TN, (x + H) / TC, 
 // Bridge chains: consecutive bridge ways share one straight grade between their two ends.
 const bridges = surface.filter(r => r.bridge);
 const used = new Set<RawRoad>();
-interface Chain { lanes: number; oneway: boolean; pts: number[]; w: number; cls: string; layer: number; ys: number[]; nodes: Set<number> }
+interface Chain { lanes: number; oneway: boolean; pts: number[]; w: number; cls: string; layer: number; ys: number[]; nodes: Set<number>; over?: boolean }
 const chains: Chain[] = [];
 for (const b of bridges) {
   if (used.has(b)) continue;
@@ -232,6 +252,7 @@ for (const c of chains) {
       if (Math.abs(D) < 1e-9) continue;
       const t = ((px - ax) * (qz - pz) - (pz - az) * (qx - px)) / D, u = ((px - ax) * (bz - az) - (pz - az) * (bx - ax)) / D;
       if (t < 0 || t > 1 || u < 0 || u > 1) continue;
+      if (vehicular(r)) c.over = true;
       const x = ax + (bx - ax) * t, z = az + (bz - az) * t;
       const need = (vehicular(r) ? CLEAR : 3) - (c.ys[i] - groundAt(x, z));
       if (need < 0.3) continue;
@@ -301,9 +322,9 @@ for (const s of paved) {
 for (const s of region.squares ?? []) for (const [x0, z0, x1, z1, y, fade] of s.levels) for (let j = 0; j < TN; j++) for (let i = 0; i < TN; i++) {
   const x = i * TC - H, z = j * TC - H, d = Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(z0 - z, 0, z - z1)); if (d < fade) { const k = 1 - d / fade; ground[j * TN + i] += (y - ground[j * TN + i]) * k * k * (3 - 2 * k); }
 }
-// Grading may shift the abutments slightly: tilt each deck to meet them again.
+// Grading may shift the abutments slightly: tilt each deck to meet them again; downwards only a little where a road below must stay clear.
 for (const c of chains) {
-  const n = c.ys.length, a = groundAt(c.pts[0], c.pts[1]) - c.ys[0], b = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]) - c.ys[n - 1], lim = (v: number) => Math.max(-1.5, Math.min(1.5, v));
+  const n = c.ys.length, a = groundAt(c.pts[0], c.pts[1]) - c.ys[0], b = groundAt(c.pts[2 * n - 2], c.pts[2 * n - 1]) - c.ys[n - 1], lim = (v: number) => Math.max(c.over ? -1.5 : -4, Math.min(6, v));
   c.ys = c.ys.map((y, i) => y + lim(a) + ((lim(b) - lim(a)) * i) / (n - 1));
 }
 
@@ -534,6 +555,26 @@ const things: { kind: (typeof THINGS)[number]; x: number; z: number; a: number }
   }
   const wide = { shelter: 3.4, sign: 0.9, signal: 1.2, pole: 1.2, bench: 1.6 }, crowded = (l: number[]) => { for (let i = l.length - 2; i >= 0; i -= 2) if (things.some(t => Math.hypot(t.x - l[i], t.z - l[i + 1]) < wide[t.kind])) l.splice(i, 2); };
   for (const l of [planted, shrubs, leafless]) crowded(l);
+  // Drivers must see the signal: invented trees on the last metres before it are left out.
+  for (const t of things) if (t.kind === 'signal') {
+    const fx = Math.sin((t.a * Math.PI) / 180), fz = Math.cos((t.a * Math.PI) / 180);
+    for (const [l, from] of [[planted, treeNodes.length], [leafless, 0]] as const) for (let i = l.length - 2; i >= from; i -= 2) { const dx = l[i] - t.x, dz = l[i + 1] - t.z, along = dx * fx + dz * fz; if (along > -20 && along < 1.5 && Math.abs(dx * fz - dz * fx) < 4) l.splice(i, 2); }
+  }
+  // Hedges leave the kerb open at bus stops and crossings.
+  const doors = things.filter(t => t.kind === 'sign').map(t => ({ x: t.x, z: t.z, reach: 3, half: 6 }));
+  for (let i = 0; i < crossings.length; i += 2) {
+    let best = 3, on: (typeof surface)[number] | null = null; for (const r of surface) if (street(r)) for (let k = 0; k + 3 < r.pts.length; k += 2) { const q = closestOnSegment(crossings[i], crossings[i + 1], r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]); if (q.d < best) { best = q.d; on = r; } }
+    if (on) doors.push({ x: crossings[i], z: crossings[i + 1], reach: on.w / 2 + 4, half: 2.2 });
+  }
+  for (const w of walks.splice(0)) {
+    if (!w.hedge) { walks.push(w); continue; }
+    const s = [0]; for (let i = 2; i < w.pts.length; i += 2) s.push(s.at(-1)! + Math.hypot(w.pts[i] - w.pts[i - 2], w.pts[i + 1] - w.pts[i - 1]));
+    const L = s.at(-1)!, open: number[][] = [];
+    for (const d of doors) { let best = d.reach, at = -1; for (let k = 0; k + 3 < w.pts.length; k += 2) { const q = closestOnSegment(d.x, d.z, w.pts[k], w.pts[k + 1], w.pts[k + 2], w.pts[k + 3]); if (q.d < best && (q.t > 0 || k) && (q.t < 1 || k + 4 < w.pts.length)) { best = q.d; at = s[k / 2] + q.t * (s[k / 2 + 1] - s[k / 2]); } } if (at >= 0) open.push([Math.max(0, at - d.half), Math.min(L, at + d.half)]); }
+    const point = (d: number) => { let k = 0; while (k + 2 < s.length && s[k + 1] < d) k++; const t = (d - s[k]) / (s[k + 1] - s[k] || 1); return [w.pts[2 * k] + (w.pts[2 * k + 2] - w.pts[2 * k]) * t, w.pts[2 * k + 1] + (w.pts[2 * k + 3] - w.pts[2 * k + 1]) * t]; };
+    const piece = (a: number, b: number, hedge: boolean) => { if (b - a < 0.05) return; const pts = point(a); s.forEach((d, i) => { if (d > a + 0.05 && d < b - 0.05) pts.push(w.pts[2 * i], w.pts[2 * i + 1]); }); pts.push(...point(b)); walks.push({ pts, w: w.w, side: w.side, ...(hedge && b - a > 2 ? { hedge: true } : {}) }); };
+    let at = 0; for (const [a, b] of open.sort((p, q) => p[0] - q[0])) { if (b <= at) continue; const from = Math.max(at, a); piece(at, from, true); piece(from, b, false); at = b; } piece(at, L, true);
+  }
 }
 // Photographed streets bring their own trees.
 for (const s of paved) { for (const l of [forest, planted]) for (let i = l.length - 2; i >= 0; i -= 2) if (l[i] > s.area[0] && l[i] < s.area[2] && l[i + 1] > s.area[1] && l[i + 1] < s.area[3]) l.splice(i, 2); }
@@ -617,7 +658,7 @@ const uniq = places.filter(p => { const k = `${p.name}|${Math.round(p.x / 40)}|$
   .map(p => ({ ...p, x: r2(p.x), z: r2(p.z) })).sort((a, b) => a.name.localeCompare(b.name, 'ko'));
 const stats = { buildings: drafts.filter(d => !d.part && !d.id.includes('~')).length, buildingsOverture: drafts.filter(d => d.src === 'overture').length,
   ...Object.fromEntries(Object.entries(heightSources).map(([k, v]) => [`height:${k}`, v])),
-  roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
+  roads: raw.filter(r => !r.tunnel).length, roadsWidthTagged: surface.filter(r => !r.wEst).length, tunnelsSkipped: raw.filter(r => r.tunnel).length, bridges: chains.length, bridgesExtended, bridgesArched: humps, overtureOnRoad, lampsMoved, restrictedDropped, cuts: cuts.length,
   treesMapped: treeNodes.length / 2, treesEstimated: (forest.length + planted.length - treeNodes.length) / 2, shrubs: shrubs.length / 2, parkedCars: cars.length / 4, busStops: things.filter(t => t.kind === 'sign').length, signals: things.filter(t => t.kind === 'signal').length, lamps: lamps.length / 2, places: uniq.length };
 const KINDS: BuildingKind[] = ['apartment', 'house', 'commercial', 'civic', 'roof', 'other'];
 const skyline: Record<string, number[][]> = {}, tones = [...new Set(drafts.map(d => d.look?.wall ?? wallTone(d)))];
