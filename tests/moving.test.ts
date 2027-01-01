@@ -81,6 +81,20 @@ test('a place saved on a bridge leads back onto the bridge', () => {
   let n = 0; for (const { c } of all) for (const d of c.decks) { const k = Math.floor(d.pts.length / 6) * 3, [x, y, z] = d.pts.slice(k, k + 3), g = town.terrain(x, z); if (g === null || y - g < 3 || Math.max(Math.abs(x), Math.abs(z)) > H - 10) continue; const p = new Player(town, H, { ...DEFAULTS }), on = town.floor(x, z, y + 0.3)!; if (Math.abs(on - y) > 0.5) continue; p.teleport(x, z, 0, true, false, on); run(p, keys(), 0.5); assert.ok(Math.abs(p.pos.y - on) < 0.3, `${x} ${z}: ${p.pos.y} ${on}`); n++; } assert.ok(n > 10, `${n}`);
 });
 
+test('jumping under a bridge ends below it, jumping on a bridge ends on it, also at a run', () => {
+  let under = 0, on = 0, nth = 0; const bad: string[] = [];
+  for (const { c } of all) for (const d of c.decks) for (let k = 0; k + 5 < d.pts.length; k += 3) for (const t of [0.2, 0.7]) {
+    const at = (i: number) => d.pts[k + i] + (d.pts[k + 3 + i] - d.pts[k + i]) * t, x = at(0), y = at(1) + 0.1, z = at(2), g = town.terrain(x, z); if (g === null || Math.max(Math.abs(x), Math.abs(z)) > H - 40) continue; const along = Math.atan2(d.pts[k] - d.pts[k + 3], d.pts[k + 2] - d.pts[k + 5]);
+    if (y - g > 1.3 && y - g < 4 && !town.blocked(x, z, g, 0.35) && town.floor(x, z, g)! < g + 0.3) { const p = start(x, z); p.grounded = true; p.update(1 / 60, keys({ hop: true })); run(p, keys(), 1.2); if (p.pos.y > g + 0.3) bad.push(`under ${x.toFixed(0)},${z.toFixed(0)} ${(y - g).toFixed(1)}`); under++; }
+    if (y - g > 3 && nth++ % 6 === 0 && Math.abs(town.floor(x, z, y)! - y) < 0.2) for (const gait of ['walk', 'rapid'] as const) for (const fps of [20, 60]) { const p = new Player(town, H, { ...DEFAULTS, gait }); p.teleport(x, z, along, false, false, y); for (let i = 0; i < 4; i++) p.update(1 / fps, ahead); if (!p.grounded || town.floor(p.pos.x, p.pos.z, p.pos.y)! < town.terrain(p.pos.x, p.pos.z)! + 2) continue; p.update(1 / fps, keys({ move: { x: 0, y: 1 }, hop: true })); let fell = false; for (let i = 0; i < 1.3 * fps; i++) { const q = p.pos, deck = town.floor(q.x, q.z, q.y + 0.9, 0.9)!; p.update(1 / fps, ahead); fell ||= deck > town.terrain(q.x, q.z)! + 2 && q.y < deck - 0.6; } if (fell) bad.push(`through ${gait} ${fps} ${x.toFixed(0)},${z.toFixed(0)}`); on++; }
+  }
+  assert.ok(under > 30 && on > 100, `${under} ${on}`); assert.deepEqual(bad, []);
+});
+
+test('nobody stands in the air above a bench', () => {
+  let n = 0; for (const { k, c } of all) for (const b of smallSolids(c, k, c.cx * S - H, c.cz * S - H, (x, z) => town.terrain(x, z) ?? 0).filter(q => q.id.startsWith('thing') && q.h < 2)) { const m = centroid(b.rings[0]), p = start(m.x, m.z), g = town.terrain(m.x, m.z)!; p.pos.y = g + 2.3; run(p, keys(), 1); assert.ok(p.pos.y < g + 1, `${b.id} ${p.pos.y - g}`); assert.ok(town.blocked(m.x, m.z, g, 0.35), b.id); n++; } assert.ok(n >= 8, `${n}`);
+});
+
 test('with the back against a wall the camera stays out of the wall', () => {
   const cam = new THREE.PerspectiveCamera(); let n = 0;
   for (const b of houses.filter(q => q.h > 8).filter((_, i) => i % 4 === 0)) { const r = b.rings[0], ex = r[2] - r[0], ez = r[3] - r[1], l = Math.hypot(ex, ez); if (l < 4) continue; let nx = ez / l, nz = -ex / l; const mx = (r[0] + r[2]) / 2, mz = (r[1] + r[3]) / 2; if (inPolygon(mx + nx, mz + nz, b.rings)) { nx = -nx; nz = -nz; }

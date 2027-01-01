@@ -4,7 +4,7 @@ import type { Input } from './input.ts';
 import { Avatar } from './avatar.ts';
 import { clampTo, faster, gaitSpeed, GAITS, type Gait, type Settings } from './settings.ts';
 
-const RADIUS = 0.35, BIKE_RADIUS = 0.45, EYE = 1.65, G = 9.81, JUMP_G = 15, JUMP = 6.3, FLY_MAX = 100;
+const RADIUS = 0.35, BIKE_RADIUS = 0.45, EYE = 1.65, G = 9.81, /** A jump of 2.25 m that lasts one second. */ JUMP_G = 18, JUMP = 9, FLY_MAX = 100;
 export type Mode = 'walk' | 'bike' | 'fly';
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), ease = (t: number) => t * t * (3 - 2 * t);
 /** Share of a gap closed after dt at rate k: the same path at every frame rate. */
@@ -108,7 +108,7 @@ export class Player {
   private ride(dt: number, input: Input) {
     const m = input.move, p = this.pos, ph = this.physics, fx = -Math.sin(this.heading), fz = -Math.cos(this.heading);
     const ahead = ph.floor(p.x + fx * 0.8, p.z + fz * 0.8, p.y + 0.6) ?? p.y, behind = ph.floor(p.x - fx * 0.8, p.z - fz * 0.8, p.y + 0.6) ?? p.y;
-    const slope = Math.max(-0.35, Math.min(0.35, (ahead - behind) / 1.6)), top = input.run ? 9.7 : 6.4; let v = this.bikeV;
+    const slope = Math.max(-0.35, Math.min(0.35, (ahead - behind) / 1.6)), /* air drag leaves about 8.5 and 11.5 m/s on the flat */ top = input.run ? 14.5 : 9; let v = this.bikeV;
     this.pedalling = m.y > 0.1 && v < top + 0.5;
     let a = -G * slope * 0.55 - Math.sign(v) * (0.12 + 0.006 * v * v);
     if (m.y > 0.05 && v < top) a += 2.6 * m.y * (1.15 - Math.max(0, v) / top) + G * Math.max(0, slope) * 0.4;
@@ -126,6 +126,8 @@ export class Player {
   private fall(dt: number, input: Input) {
     const p = this.pos, g = this.physics.floor(p.x, p.z, p.y); if (g === null) return;
     if (this.grounded && (input.up || input.hop) && this.mode === 'walk') { this.vy = JUMP; this.grounded = false; }
+    // The head meets the underside of a bridge, so nobody jumps through it and ends on top: 1.7 m of body and the thickness of the deck.
+    if (this.vy > 0 && this.physics.floor(p.x, p.z, p.y, 2)! > g) this.vy = 0;
     const v0 = this.vy; this.vy = Math.max(-90, this.vy - (this.dropping ? 45 : this.mode === 'bike' ? G : JUMP_G) * dt); p.y += ((v0 + this.vy) / 2) * dt;
     // Going downhill stays glued to the slope instead of hopping.
     if (p.y <= g || (this.grounded && p.y - g < Math.max(this.mode === 'bike' ? 0.8 : 0.45, this.travelled * 0.6))) { p.y = g; this.vy = 0; this.grounded = true; this.dropping = false; } else this.grounded = false;

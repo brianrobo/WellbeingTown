@@ -6,6 +6,7 @@
  */
 import { parseArgs } from 'node:util';
 import { chromium } from 'playwright-core';
+import { DEFAULTS } from '../../src/player/settings.ts';
 
 declare const __world: any;
 const { values: o } = parseArgs({ options: { only: { type: 'string' }, seconds: { type: 'string', default: '8' }, query: { type: 'string', default: '' } } });
@@ -29,7 +30,7 @@ for (const name of o.only?.split(',') ?? Object.keys(CASES)) {
       const t2 = performance.now(); w.player.teleport(-154.38, 37.47, 3.1276); while (w.player.waiting && performance.now() - t2 < 9000) await run(0.05); const arrival = (performance.now() - t2) / 1000;
       return { card, notice, arrival, first: sum(first), then: sum(then), moved, size: `${g.width}×${g.height}`, quality: (document.getElementById('quality') as HTMLSelectElement).value, calls: w.renderer.info.render.calls, tris: w.renderer.info.render.triangles };
     }, Number(o.seconds));
-    const cpu = name.startsWith('cpu'), wrong = [r.then.fps < (cpu ? 15 : 50) && 'FPS', (r.moved < 4 || r.moved > 5.5) && '이동 속도', r.notice !== cpu && '안내', r.arrival > 5 && '장소 이동', errors.length && errors.join(' | ').slice(0, 300)].filter(Boolean); if (wrong.length) process.exitCode = 1;
+    const cpu = name.startsWith('cpu'), wrong = [r.then.fps < (cpu ? 15 : 50) && 'FPS', (r.moved < DEFAULTS.run * 0.8 || r.moved > DEFAULTS.run * 1.1) && '이동 속도', r.notice !== cpu && '안내', r.arrival > 5 && '장소 이동', errors.length && errors.join(' | ').slice(0, 300)].filter(Boolean); if (wrong.length) process.exitCode = 1;
     console.log(`${wrong.length ? 'FAIL ' + wrong.join(', ') : 'PASS'} ${name} (${c.w}×${c.h}) ${r.card}\n  시작 ${start.toFixed(1)}초 · 처음 ${r.first.fps.toFixed(1)} FPS · 그 뒤 ${r.then.fps.toFixed(1)} FPS, 95% ${r.then.worst.toFixed(0)} ms · 실제 이동 ${r.moved.toFixed(1)} m/s · 장소 이동 ${r.arrival.toFixed(1)}초 · ${r.quality} ${r.size} · 드로우콜 ${r.calls}, 삼각형 ${(r.tris / 1e6).toFixed(2)}M`);
   } catch (e) { console.log(`${name}: ${String(e).slice(0, 300)}`); process.exitCode = 1; } finally { await browser.close(); }
 }
