@@ -14,6 +14,10 @@ import { WorldMap } from './ui/worldmap.ts';
 import { BuildingInfo } from './ui/building-info.ts';
 import { StreetView } from './ui/streetview.ts';
 import { Player, type Mode } from './player/controller.ts';
+import { GAIT_NAME, GAITS, gaitSpeed, loadSettings, saveSettings } from './player/settings.ts';
+import { setupSettings } from './ui/settings-panel.ts';
+import { Saved } from './ui/saved.ts';
+import { sampleGrid } from './terrain/heightfield.ts';
 import { Minimap } from './ui/minimap.ts';
 import { $, credit, nearestPlace, roadAt, roadsNear, setupLegend, setupPlaces } from './ui/hud.ts';
 
@@ -54,15 +58,17 @@ async function main() {
   const far = new THREE.Mesh(toGeometry(farArrays), weatherproof(new THREE.MeshLambertMaterial({ vertexColors: true }), 'land'));
   scene.add(far);
 
-  let quality: Quality = (params.get('quality') as Quality) in QUALITY ? params.get('quality') as Quality : touch ? 'low' : 'high';
+  const settings = loadSettings();
+  let quality: Quality = [params.get('quality'), settings.quality].find((q): q is Quality => !!q && q in QUALITY) ?? (touch ? 'low' : 'high');
   const physics = new WorldPhysics(world.halfExtent, world.chunkSize, world.terrainCell);
   const streamer = new WorldStreamer(scene, world, url, physics, facades, QUALITY[quality]);
-  const player = new Player(physics, world.halfExtent), input = new Input(canvas, $('stick')), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map')), street = new StreetView(proj);
+  const player = new Player(physics, world.halfExtent, settings), input = new Input(canvas, $('stick'), settings), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map')), street = new StreetView(proj);
 
   // ---- view size and adaptive resolution
   let scale = 1;
   const resize = () => { renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[quality].ratio) * scale); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
-  const setQuality = (q: Quality) => { quality = q; scale = 1; $<HTMLSelectElement>('quality').value = q; streamer.setOptions(QUALITY[q]); env.setShadowSize(QUALITY[q].shadow); resize(); };
+  const shadows = () => env.setShadowSize(settings.shadow ? QUALITY[quality].shadow : 0);
+  const setQuality = (q: Quality) => { quality = q; scale = 1; $<HTMLSelectElement>('quality').value = q; streamer.setOptions(QUALITY[q]); shadows(); resize(); };
   addEventListener('resize', resize); setQuality(quality);
 
   // ---- UI
@@ -93,8 +99,34 @@ async function main() {
   const flip = (m: Mode) => setMode(player.mode === m ? 'walk' : m), setFly = (on: boolean) => setMode(on ? 'fly' : 'walk');
   const setView = (v: 'first' | 'third') => { player.view = v; $('view-btn').textContent = v === 'third' ? '1인칭으로' : '3인칭으로'; }, flipView = () => setView(player.view === 'third' ? 'first' : 'third');
   setMode('walk'); setView('third');
+  // ---- settings, kept in the browser
+  let shadowOn = settings.shadow, toastUntil = 0;
+  const say = (t: string) => { $('toast').textContent = t; $('toast').hidden = false; toastUntil = performance.now() + 2200; };
+  const pace = () => player.flying ? `비행 ${settings.fly.toFixed(0)} m/s` : player.mode === 'bike' ? '자전거' : `${GAIT_NAME[player.gait(input.run)]} ${gaitSpeed(settings, player.gait(input.run)).toFixed(0)} m/s`;
+  const keep = () => { if (settings.shadow !== shadowOn) { shadowOn = settings.shadow; shadows(); } saveSettings(settings); }, sync = setupSettings(settings, keep);
+  const setGait = (g: (typeof GAITS)[number]) => { settings.gait = g; player.onChange(); say(pace()); };
+  player.onChange = () => { sync(); keep(); setView(player.view); };
+  // Ground height outside the loaded chunks, from the coarse grid that is always there.
+  const bn = Math.round(Math.sqrt(world.base.heights.length)); player.far = (x, z) => sampleGrid(world.base.heights, bn, (x + world.halfExtent) / world.base.cell, (z + world.halfExtent) / world.base.cell);
+  // On touch screens one button steps through the paces; in the air through four speeds.
+  $('b-speed').onclick = () => { if (player.flying) { const l = [15, 30, 60, 100]; settings.fly = l.find(v => v > settings.fly + 1) ?? l[0]; player.onChange(); say(pace()); } else setGait(GAITS[(GAITS.indexOf(settings.gait) + 1) % GAITS.length]); };
   for (const b of document.querySelectorAll<HTMLButtonElement>('#modes button')) b.onclick = () => setMode(b.dataset.m as Mode);
   $('b-bike').onclick = () => flip('bike'); $('b-view').onclick = $('view-btn').onclick = flipView;
+  // ---- seeing from above, landing, saved places
+  let target: { x: number; z: number } | null = null;
+  const placeName = (x: number, z: number) => { let best = 45, name = ''; for (const [n, a, b] of world.numbered) { const d = Math.hypot(a - x, b - z); if (d < best) { best = d; name = `${n}동`; } } return name || nearestPlace(world, x, z).replace(/ 부근$/, '') || roadAt(streamer.chunks.values(), x, z) || ''; };
+  const land = () => { if (!player.flying || !target) return; player.land(target.x, target.z, () => setMode('walk')); target = null; $('land').hidden = true; };
+  const overview = () => { toggleMenu(false); if (player.waiting || player.travelling) return; player.overview(); setMode('fly'); say('둘러보다가 가운데 원을 원하는 곳에 맞추고 내려가세요'); };
+  const saved = new Saved(s => { toggleMenu(false); player.teleport(s.x, s.z, s.yaw); }, say), keepSpot = () => { const p = player.pos; saved.addSpot({ name: placeName(p.x, p.z) || '이름 없는 곳', x: p.x, z: p.z, yaw: player.yaw }); };
+  const home = () => { if (player.flying) setMode('walk'); player.teleport(world.spawn.x, world.spawn.z, world.spawn.yaw); }, unstick = () => { if (player.flying) setMode('walk'); player.unstick(); say('가까운 빈 곳으로 옮겼습니다'); };
+  const snapshot = () => {
+    // Drawn and read in one go, because the picture is gone once the browser has shown it.
+    renderer.render(scene, camera); const cv = document.createElement('canvas'), g = cv.getContext('2d')!; cv.width = canvas.width; cv.height = canvas.height; g.drawImage(canvas, 0, 0);
+    const px = Math.max(12, Math.round(cv.height / 70)), text = `${$('credit').textContent}`; g.font = `${px}px sans-serif`; g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, cv.height - px * 1.7, cv.width, px * 1.7); g.fillStyle = '#fff'; g.fillText(text, px * 0.6, cv.height - px * 0.55, cv.width - px * 1.2);
+    cv.toBlob(b => { if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${world.id}_${player.pos.x.toFixed(0)}_${player.pos.z.toFixed(0)}.png`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('화면을 그림 파일로 저장했습니다'); }, 'image/png');
+  };
+  $('land').onclick = land; $('over-btn').onclick = $('b-over').onclick = overview; $('spot-add').onclick = keepSpot; $('home-btn').onclick = () => { toggleMenu(false); home(); }; $('free-btn').onclick = () => { toggleMenu(false); unstick(); }; $('shot-btn').onclick = () => { toggleMenu(false); snapshot(); };
+  bigMap.markers = () => saved.spots.map(s => ({ x: s.x, z: s.z, colour: '#7a4fc9', label: s.name }));
   bigMap.me = () => ({ x: player.pos.x, z: player.pos.z, yaw: player.yaw }); bigMap.onGo = (x, z) => player.teleport(x, z);
   $('map').onclick = () => void bigMap.toggle(true); $('open-map').onclick = () => { toggleMenu(false); void bigMap.toggle(true); };
   const openStreet = () => { if (player.waiting || bigMap.open) return; toggleMenu(false); document.exitPointerLock?.(); street.show({ x: player.pos.x, z: player.pos.z, yaw: player.yaw, pitch: player.pitch, vfov: camera.fov }); };
@@ -102,15 +134,18 @@ async function main() {
   street.onClose = to => { input.look.x = input.look.y = 0; if (to.moved) { if (player.flying) setMode('walk'); player.teleport(to.x, to.z, to.yaw); } player.yaw = to.yaw; player.pitch = to.pitch; };
   $('b-street').onclick = $('street-btn').onclick = openStreet;
   const info = new BuildingInfo(scene, () => streamer.chunks.values(), (x, z) => physics.terrain(x, z)), showInfo = () => { toggleMenu(false); document.exitPointerLock?.(); info.open(camera); };
-  $('info-btn').onclick = showInfo;
+  $('info-btn').onclick = showInfo; info.onRemark = (title, id, text) => { const p = player.pos, ll = proj.toLatLon(p.x, p.z); saved.addRemark({ title, id, text, x: p.x, z: p.z, lat: ll.lat, lon: ll.lon, at: new Date().toISOString().slice(0, 10) }); };
   input.bind($('b-run'), 'run', true); input.bind($('b-up'), 'up'); input.bind($('b-down'), 'down'); $('b-fly').onclick = () => flip('fly');
   input.onKey = c => {
     if (street.open) { if (c === 'Escape' || c === 'KeyR') street.close(); return; }
     if (c === 'KeyR') { openStreet(); return; } if (c === 'Escape') info.close();
     if (c === 'KeyN') void bigMap.toggle(); if (c === 'Escape') void bigMap.toggle(false); if (bigMap.open) return;
+    const n = /^(?:Digit|Numpad)([1-4])$/.exec(c); if (n && !player.flying) setGait(GAITS[Number(n[1]) - 1]);
+    if (/^(Minus|NumpadSubtract|Equal|NumpadAdd)$/.test(c)) { player.pace(/^(Equal|NumpadAdd)$/.test(c) ? 1 : -1); say(pace()); }
+    if (c === 'KeyO') overview(); if (c === 'Enter') land(); if (c === 'KeyK') keepSpot(); if (c === 'KeyT') unstick(); if (c === 'Home') home(); if (c === 'KeyP') snapshot();
     if (c === 'KeyI') { if ($('info').hidden) showInfo(); else info.close(); } if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
   };
-  $<HTMLSelectElement>('quality').onchange = e => setQuality((e.target as HTMLSelectElement).value as Quality);
+  $<HTMLSelectElement>('quality').onchange = e => { setQuality((e.target as HTMLSelectElement).value as Quality); settings.quality = quality; saveSettings(settings); };
   $('source').onclick = () => { const on = !streamer.sourceView; streamer.setSourceView(on); $('source').classList.toggle('active', on); $('legend').hidden = !on; };
   // iPhone Safari has no page fullscreen; adding the page to the home screen does the same.
   if (!document.documentElement.requestFullscreen && !('webkitRequestFullscreen' in document.documentElement)) $('full').hidden = true;
@@ -123,14 +158,14 @@ async function main() {
   player.teleport(world.spawn.x, world.spawn.z, world.spawn.yaw);
 
   // ---- loop
-  let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, slow = 0, manual = false;
+  const look = new THREE.Vector3(); let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, slow = 0, manual = false;
   const frame = (now: number) => {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     // Behind the street view nothing is drawn, which saves battery on phones.
     if (street.open) { since = now; frames = 0; return; } frames++;
     if (!manual) { player.update(dt, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
     weather.update(dt, env.night, canvas.height); env.setAir(weather.now.cloud, weather.now.fog); applyNight();
-    streamer.update(player.pos.x, player.pos.z); env.update(player.pos, camera); renderer.render(scene, camera);
+    streamer.update(player.pos.x, player.pos.z, manual ? 0 : player.vel.x, manual ? 0 : player.vel.z); env.update(player.pos, camera); renderer.render(scene, camera);
     if (now - since >= 1000) {
       fps = (frames * 1000) / (now - since); frames = 0; since = now;
       // Drop resolution before the frame rate; recover only when there is clear headroom.
@@ -142,16 +177,23 @@ async function main() {
     }
     if (now - hud > 120) {
       hud = now; const { x, y, z } = player.pos, ll = proj.toLatLon(x, z);
+      const air = player.flying && !player.waiting && !player.travelling && !bigMap.open && !manual && menu.hidden; target = air ? physics.aim(camera.position, camera.getWorldDirection(look), 2600, player.far) : null;
+      $('cross').hidden = !air; $('land').hidden = !target; if (target) $('land').textContent = `여기로 내려가기${placeName(target.x, target.z) ? ` · ${placeName(target.x, target.z)}` : ''}`;
+      if (now > toastUntil) $('toast').hidden = true;
+      // Until the mouse is captured, mouse users are told how to begin.
+      const touchy = document.body.classList.contains('touch'), ask = !touchy && document.pointerLockElement !== canvas && menu.hidden && !bigMap.open && $('info').hidden && !manual; $('hint').hidden = !ask;
+      if (ask) $('hint').textContent = '화면을 클릭하면 마우스로 둘러봅니다 · WASD 이동 · Shift 빠르게 · 휠 거리 · F 비행 · O 하늘에서 보기 · N 지도';
+      $('b-speed').textContent = pace().replace(/ (\d+ m\/s)$/, '\n$1'); map.range = player.flying ? 320 : 160 + Math.min(120, player.speed * 5);
       map.draw(streamer.chunks.values(), x, z, player.yaw);
       $('road').textContent = player.waiting ? '불러오는 중' : roadAt(streamer.chunks.values(), x, z) ?? '도로명 없음'; $('near').textContent = nearestPlace(world, x, z);
-      $('stats').textContent = `${(player.speed * 3.6).toFixed(0)} km/h · 해발 ${y.toFixed(0)} m\n${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}\n${fps.toFixed(0)} FPS`;
+      $('stats').textContent = `${(player.speed * 3.6).toFixed(0)} km/h${document.body.classList.contains('touch') ? '' : ` · ${pace().replace(/ \d+ m\/s$/, '')}`}\n해발 ${y.toFixed(0)} m\n${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}\n${fps.toFixed(0)} FPS`;
     }
   };
   renderer.setAnimationLoop(frame);
 
   // ---- hooks used by scripts/verify-*.ts
   (window as unknown as Record<string, unknown>).__world = {
-    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, info, setHour, setFly, setMode, setView, setWeather, setSeason, weather, setQuality,
+    player, physics, streamer, world, renderer, camera, env, input, bigMap, street, info, settings, saved, overview, land, get target() { return target; }, setHour, setFly, setMode, setView, setWeather, setSeason, weather, setQuality,
     get fps() { return fps; }, get ready() { return !player.waiting && streamer.loading === 0; },
     look(x: number, y: number, z: number, tx: number, ty: number, tz: number) { manual = true; player.pos.x = x; player.pos.z = z; player.pos.y = y; camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); },
     release() { manual = false; },

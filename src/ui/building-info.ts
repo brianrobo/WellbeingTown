@@ -38,16 +38,20 @@ export class BuildingInfo {
   shown: Building | null = null;
   private frame = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe9b44c, depthTest: false, transparent: true }));
   private chunks: () => Iterable<{ data: ChunkData }>; private ground: (x: number, z: number) => number | null;
+  /** Called with the building and the visitor's words when a remark is saved. */
+  onRemark: (title: string, id: string, text: string) => void = () => {};
   constructor(scene: THREE.Scene, chunks: () => Iterable<{ data: ChunkData }>, ground: (x: number, z: number) => number | null) {
     this.chunks = chunks; this.ground = ground; this.frame.visible = false; this.frame.renderOrder = 6; this.frame.frustumCulled = false; scene.add(this.frame);
     $('info-close').onclick = () => this.close();
     $('info-copy').onclick = () => void this.copy();
+    $('info-save').onclick = () => { this.onRemark(this.shown ? this.title(this.shown) : '이 위치', this.shown?.id ?? '', this.words()); this.close(); };
   }
+  private words() { return $<HTMLTextAreaElement>('info-text').value.trim(); }
   open(camera: THREE.Camera) {
     const d = camera.getWorldDirection(new THREE.Vector3()), all = [...this.chunks()].flatMap(c => c.data.buildings), seen = pickBuilding(all, camera.position, d, this.ground), b = seen && wholeBuilding(seen, all);
-    $('info').hidden = false; $('info-note').textContent = ''; $('info-copy').hidden = !b;
+    $('info').hidden = false; $('info-note').textContent = ''; $('info-copy').hidden = !b; $<HTMLTextAreaElement>('info-text').value = '';
     this.shown = b; this.frame.visible = !!b;
-    if (!b) { $('info-name').textContent = '화면 가운데에 건물이 없습니다'; $('info-list').replaceChildren(); return; }
+    if (!b) { $('info-name').textContent = '화면 가운데에 건물이 없습니다'; $('info-list').replaceChildren(); $('info-note').textContent = '메모를 저장하면 지금 서 있는 위치와 함께 남습니다.'; return; }
     $('info-name').textContent = this.title(b);
     const rows: [string, string][] = [['용도', b.use ? USE[b.use] : KIND[b.kind]], ['층수', `${b.levels}층 · ${SOURCE[b.hs]}`], ['외관', b.photo ? '현장 사진' : b.basis === 'photo' ? '색과 모양은 사진에서 봄, 배치는 추정' : '추정'], ['확인 상태', CHECK[b.check ?? 'guess']], ...(b.note?.needs?.length ? [['필요한 자료', b.note.needs.join(', ')] as [string, string]] : []), ['건물 ID', b.id]];
     $('info-list').replaceChildren(...rows.flatMap(([k, v]) => { const t = document.createElement('dt'), e = document.createElement('dd'); t.textContent = k; e.textContent = v; return [t, e]; }));
@@ -59,7 +63,7 @@ export class BuildingInfo {
   private title(b: Building) { const n = b.name && /^\d+$/.test(b.name) ? `${b.name}동` : b.name; return [b.site, n].filter((v, i, l) => v && l.indexOf(v) === i).join(' ') || '이름 없는 건물'; }
   private async copy() {
     const b = this.shown; if (!b) return;
-    const text = `[건물 개선 요청]\n건물: ${this.title(b)}\nID: ${b.id}\n실제와 다른 점: `;
+    const text = `[건물 개선 요청]\n건물: ${this.title(b)}\nID: ${b.id}\n실제와 다른 점: ${this.words()}`;
     try { await navigator.clipboard.writeText(text); $('info-note').textContent = '복사했습니다. 다른 점을 이어 적어 주세요.'; } catch { $('info-note').textContent = text; }
   }
 }

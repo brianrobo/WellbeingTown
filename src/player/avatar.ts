@@ -69,10 +69,11 @@ export class Avatar {
         hands.push(V(s * 0.25 + Math.sin(steer) * 0.08, 1.02, -0.32 - s * Math.sin(steer) * -0.25));
       }
     } else {
-      const run = Math.min(1, Math.max(0, (speed - 2.6) / 2.5)), amp = mode === 'fly' ? 0 : Math.min(1, speed / 1.2), stride = (0.3 + 0.2 * run) * amp;
-      this.phase += dist / (0.42 + 0.26 * run) * (amp ? 1 : 0); if (!amp) this.phase = 0;
+      const run = Math.min(1, Math.max(0, (speed - 2.6) / 2.5)), fast = Math.min(1, Math.max(0, (speed - 5) / 10)), amp = mode === 'fly' ? 0 : Math.min(1, speed / 1.2), stride = (0.3 + 0.2 * run + 0.12 * fast) * amp;
+      // Strides grow with speed so that the legs never blur.
+      this.phase += dist / (0.42 + 0.26 * run + 0.055 * Math.max(0, speed - 5)) * (amp ? 1 : 0); if (!amp) this.phase = 0;
       const air = !grounded || mode === 'fly', bob = Math.abs(Math.cos(this.phase)) * 0.035 * amp;
-      hip = V(0, 0.91 + bob - 0.03 * run - 0.02, 0); chest = V(0, 1.42 + bob - 0.04 * run, -0.05 - 0.13 * run * amp);
+      hip = V(0, 0.91 + bob - 0.03 * run - 0.02, 0); chest = V(0, 1.42 + bob - 0.04 * run, -0.05 - (0.13 * run + 0.12 * fast) * amp);
       for (const s of [-1, 1]) {
         const a = this.phase + (s < 0 ? Math.PI : 0);
         feet.push(air ? V(s * 0.1, 0.12 + (s < 0 ? 0.12 : 0), 0.1) : V(s * 0.1, 0.06 + Math.max(0, Math.cos(a)) * (0.09 + 0.22 * run) * amp, -Math.sin(a) * stride));

@@ -81,25 +81,28 @@ export class WorldStreamer {
     const { halfExtent: H, chunkSize: S } = this.world, x0 = cx * S - H, z0 = cz * S - H;
     return Math.hypot(Math.max(x0 - this.x, 0, this.x - x0 - S), Math.max(z0 - this.z, 0, this.z - z0 - S));
   }
-  update(x: number, z: number) {
-    this.x = x; this.z = z;
-    const o = this.options, want: { key: string; d: number }[] = [];
+  /** vx, vz: speed of travel. What lies ahead is fetched first, and details that would be gone again at once are left out. */
+  update(x: number, z: number, vx = 0, vz = 0) {
+    this.x = x; this.z = z; const fast = Math.hypot(vx, vz) > 18, ax = x + vx * 1.5, az = z + vz * 1.5;
+    const o = this.options, want: { key: string; d: number; near: boolean }[] = [];
     for (const key of this.world.chunks) {
       const [cx, cz] = key.split('_').map(Number), d = this.distance(cx, cz), c = this.chunks.get(key);
       if (c) {
         // Unloading later than loading stops a chunk on the border from flickering.
         if (d > o.view + 120) { this.unload(c); continue; }
-        const size = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
+        const best = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
+        // Flying past: no sharper ground than what is there, except underfoot.
+        const size = fast ? Math.min(best, d < 15 ? Math.max(c.asked, o.nearTexture) : c.asked) : best;
         if (size !== c.asked) { c.asked = size; this.send(key, { type: 'ground', key, ground: size }); }
-        const near = d < o.treesNear || (c.treesNear && d < o.treesNear + 40);
+        const near = d < (fast ? 50 : o.treesNear) || (c.treesNear && d < o.treesNear + 40);
         if (near !== c.treesNear) this.plant(c, near);
-      } else if (d <= o.view && !this.pending.has(key)) want.push({ key, d });
+      } else if (d <= o.view && !this.pending.has(key)) want.push({ key, near: d < 130 && !fast, d: d < 1 ? d : Math.hypot((cx + 0.5) * this.world.chunkSize - this.world.halfExtent - ax, (cz + 0.5) * this.world.chunkSize - this.world.halfExtent - az) });
     }
     want.sort((a, b) => a.d - b.d);
-    for (const { key, d } of want) {
+    for (const { key, near } of want) {
       if (this.pending.size >= this.workers.length * 2) break;
       this.pending.add(key);
-      this.send(key, { type: 'load', key, url: `${this.url}/chunks/${key}.json`, chunkSize: this.world.chunkSize, half: this.world.halfExtent, cell: this.world.terrainCell, ground: d < 130 ? o.nearTexture : o.farTexture });
+      this.send(key, { type: 'load', key, url: `${this.url}/chunks/${key}.json`, chunkSize: this.world.chunkSize, half: this.world.halfExtent, cell: this.world.terrainCell, ground: near ? o.nearTexture : o.farTexture });
     }
     // One GPU upload per frame keeps frame times flat.
     const m = this.inbox.shift();
