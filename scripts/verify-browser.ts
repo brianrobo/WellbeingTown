@@ -47,7 +47,7 @@ async function walking() {
     const W = __world, ph = W.physics; let steps = 0, inside = 0, sunk = 0, roads = 0, blocked = 0, maxGrade = 0;
     const inRing = (x: number, z: number, r: number[]) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < ((r[j] - r[i]) * (z - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
     const blds = () => [...W.streamer.chunks.values()].flatMap((c: any) => c.data.buildings).filter((b: any) => !b.part && b.kind !== 'roof' && b.minH < 2.2);
-    const all = blds(), b = { x: W.player.pos.x, y: 0, z: W.player.pos.z };
+    const all = blds().filter((q: any) => !ph.passable(q)), b = { x: W.player.pos.x, y: 0, z: W.player.pos.z };
     for (let k = 0; k < 240; k++) { const a = k * 2.4; for (let i = 0; i < 60; i++) {
       b.y = ph.floor(b.x, b.z, b.y + 0.5) ?? b.y; ph.move(b, Math.sin(a) * 0.5, Math.cos(a) * 0.5, 0.35); steps++;
       if (Math.hypot(b.x - W.player.pos.x, b.z - W.player.pos.z) > 300) { b.x = W.player.pos.x; b.z = W.player.pos.z; }
@@ -87,7 +87,7 @@ async function exploring() {
   await p.keyboard.press('b'); const a = await p.evaluate(() => ({ p: __world.player.pos.toArray(), h: __world.player.heading }));
   await p.keyboard.down('w'); await p.waitForTimeout(3500); const v = await p.evaluate(() => __world.player.speed * 3.6); await p.screenshot({ path: `${OUT}/21-bike.png` });
   await p.keyboard.down('d'); await p.waitForTimeout(900); await p.screenshot({ path: `${OUT}/22-bike-turn.png` }); await p.keyboard.up('d'); const b = await p.evaluate(() => ({ p: __world.player.pos.toArray(), h: __world.player.heading }));
-  check('B: 자전거 주행과 조향', v > 12 && v < 40 && a.h - b.h > 0.15, `${v.toFixed(0)} km/h, 우회전 ${((a.h - b.h) * 57.3).toFixed(0)}도`);
+  check('B: 자전거 주행과 조향', v > 30 && v < 50 && a.h - b.h > 0.15, `${v.toFixed(0)} km/h, 우회전 ${((a.h - b.h) * 57.3).toFixed(0)}도`);
   await p.keyboard.up('w'); await p.keyboard.down('s'); await p.waitForTimeout(2200); await p.keyboard.up('s'); await p.waitForTimeout(900); check('자전거 제동', (await p.evaluate(() => __world.player.speed)) < 1.5);
   await p.keyboard.press('b'); await p.keyboard.press('n'); await p.waitForFunction(() => (document.getElementById('map-msg') as HTMLElement).hidden, null, { timeout: 8000 }); await p.waitForTimeout(300); await p.screenshot({ path: `${OUT}/23-full-map.png` });
   await p.mouse.click(800, 300); const go = await p.isVisible('#map-go'); await p.click('#map-go'); await p.waitForTimeout(200); await ready(p); const c = await p.evaluate(() => __world.player.pos.toArray());

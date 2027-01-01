@@ -33,16 +33,43 @@ test('who runs into parked cars and stops there can always walk out again', () =
   assert.ok(inside > 30, `${inside}`); assert.deepEqual(stuck, []);
 });
 
-test('getting on the bicycle beside a car does not open a way through it, nor does hopping off its roof', () => {
-  let n = 0; for (const { k, c } of all) for (const b of smallSolids(c, k, c.cx * S - H, c.cz * S - H, () => 0).filter(q => q.id.startsWith('car')).slice(0, 6)) { const r = b.rings[0], m = centroid(r);
-    for (let i = 0; i < 8; i += 2) { const ex = (r[i] + r[(i + 2) % 8]) / 2 - m.x, ez = (r[i + 1] + r[(i + 3) % 8]) / 2 - m.z, l = Math.hypot(ex, ez), yaw = Math.atan2(ex, ez), at = l + 0.352; const p = start(m.x + (ex / l) * at, m.z + (ez / l) * at, yaw); if (Math.hypot(p.pos.x - m.x, p.pos.z - m.z) > at + 0.02 || town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.45) && !town.resolve(p.pos.clone(), 0.45)) continue;
-      p.setMode('bike'); for (let t = 0; t < 120; t++) { p.update(1 / 60, ahead); assert.ok(!inPolygon(p.pos.x, p.pos.z, b.rings), `${b.id} bike`); } n++;
-      const q = start(m.x, m.z); q.pos.set(m.x, town.terrain(m.x, m.z)! + 1.6, m.z); q.yaw = yaw + Math.PI; run(q, keys(), 0.2); for (let t = 0; t < 120 && inPolygon(q.pos.x, q.pos.z, b.rings); t++) q.update(1 / 60, ahead); q.yaw = yaw; if (town.resolve(q.pos.clone(), 0.35)) { let low = false; for (let t = 0; t < 120; t++) { q.update(1 / 60, ahead); low ||= q.pos.y < town.terrain(m.x, m.z)! + 0.8 && inPolygon(q.pos.x, q.pos.z, b.rings); } assert.ok(!low, `${b.id} roof`); } } }
+test('cars, benches, shelters and small buildings stop nobody, on foot or on the bicycle', () => {
+  const sheds = houses.filter(b => town.passable(b)); assert.ok(sheds.length > 100 && sheds.every(b => b.h < 7.5)); assert.ok(houses.filter(b => b.h > 9).every(b => !town.passable(b)));
+  let n = 0; for (const list of [sheds, ...all.map(({ k, c }) => smallSolids(c, k, c.cx * S - H, c.cz * S - H, () => 0).filter((q, i) => i % 9 === 0 || q.id.startsWith('thing')))]) for (const b of list) for (const mode of ['walk', 'bike'] as const) {
+    const m = centroid(b.rings[0]), p = start(m.x + 6, m.z, Math.PI / 2); p.setMode(mode); let clear = Math.max(Math.abs(m.x), Math.abs(m.z)) < H - 20; for (let d = -6; d <= 6; d += 0.3) clear &&= !town.blocked(m.x + d, m.z, town.terrain(m.x + d, m.z) ?? 0, 0.5, true); if (!clear || Math.hypot(p.pos.x - m.x - 6, p.pos.z - m.z) > 0.1) continue;
+    for (let i = 0; i < 240 && p.pos.x >= m.x - 6; i++) p.update(1 / 60, ahead); assert.ok(p.pos.x < m.x - 6 && Math.abs(p.pos.z - m.z) < 0.1, `${b.id} ${mode} ${p.pos.x - m.x}`); n++; }
   assert.ok(n > 60, `${n}`);
 });
 
-test('walkers are still stopped by cars', () => {
-  let n = 0; for (const { k, c } of all) for (const b of smallSolids(c, k, c.cx * S - H, c.cz * S - H, () => 0).filter(q => q.id.startsWith('car')).slice(0, 2)) { const m = centroid(b.rings[0]), p = start(m.x + 6, m.z, Math.PI / 2); if (town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.35)) continue; for (let i = 0; i < 180; i++) { p.update(1 / 60, ahead); assert.ok(!inPolygon(p.pos.x, p.pos.z, b.rings), b.id); } n++; }
+test('a bicycle that meets a wall follows it instead of standing there', () => {
+  let n = 0; const bad: string[] = [], walls = houses.filter(b => !town.passable(b));
+  for (const b of houses.filter(q => q.h > 8).filter((_, i) => i % 3 === 0)) { const r = b.rings[0], ex = r[2] - r[0], ez = r[3] - r[1], l = Math.hypot(ex, ez); if (l < 6) continue; let nx = ez / l, nz = -ex / l; const mx = (r[0] + r[2]) / 2, mz = (r[1] + r[3]) / 2; if (inPolygon(mx + nx, mz + nz, b.rings)) { nx = -nx; nz = -nz; }
+    for (const off of [0, 0.6, -1]) { const p = start(mx + nx * 4, mz + nz * 4, Math.atan2(nx, nz) + off); if (town.indoors(p.pos.x, p.pos.z) || town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.5, true)) continue; const large = walls.filter(q => Math.hypot(q.rings[0][0] - mx, q.rings[0][1] - mz) < 200); p.setMode('bike'); run(p, ahead, 3); const at = p.pos.clone(); let far = 0; for (let i = 0; i < 180; i++) { p.update(1 / 60, ahead); far = Math.max(far, p.pos.distanceTo(at)); assert.ok(!large.some(q => p.pos.y < q.gMean + q.h - 0.5 && inPolygon(p.pos.x, p.pos.z, q.rings)), b.id); } if (far < 4) bad.push(`${b.id} ${off} ${far.toFixed(1)}`); n++; } }
+  assert.ok(n > 100, `${n}`); assert.ok(bad.length <= n * 0.02, `${bad.length} of ${n}: ${bad.slice(0, 8)}`);
+});
+
+test('steering into a wall does not shake the view', () => {
+  let n = 0, worst = 0, where = ''; for (const b of houses.filter(q => q.h > 8).filter((_, i) => i % 3 === 0)) { const r = b.rings[0], ex = r[2] - r[0], ez = r[3] - r[1], l = Math.hypot(ex, ez); if (l < 25) continue; let nx = ez / l, nz = -ex / l; const mx = (r[0] + r[2]) / 2, mz = (r[1] + r[3]) / 2; if (inPolygon(mx + nx, mz + nz, b.rings)) { nx = -nx; nz = -nz; }
+    for (const push of [0.5, 1]) { const yaw = Math.atan2(-ex, -ez), right = Math.cos(yaw) * -nx - Math.sin(yaw) * -nz > 0, p = start(mx + nx * 3, mz + nz * 3, yaw); if (town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.5) || town.indoors(p.pos.x, p.pos.z)) continue; p.setMode('bike'); run(p, ahead, 0.5);
+      let back = 0, last = 0; for (let i = 0; i < 150; i++) { const y = p.yaw; p.update(1 / 60, keys({ move: { x: right ? push : -push, y: 1 } })); const d = p.yaw - y; if (d * last < 0 && Math.abs(d) > 0.01 && Math.abs(last) > 0.01) back++; last = d; } n++; if (back > worst) { worst = back; where = `${b.id} ${push}`; } } }
+  assert.ok(n > 30, `${n}`); assert.ok(worst <= 12, `${worst} turns back and forth in 2.5 s: ${where}`);
+});
+
+test('down a bridge one stays on the ground instead of hopping from piece to piece', () => {
+  let n = 0; const bad: string[] = []; for (const { c } of all) for (const d of c.decks) for (const dir of [0, 1]) for (let k = 0; k + 5 < d.pts.length; k += 18) for (const mode of ['bike', 'walk'] as const) { const [x, y, z] = d.pts.slice(k, k + 3); if (Math.max(Math.abs(x), Math.abs(z)) > 1150) continue;
+    const p = new Player(town, H, { ...DEFAULTS }); p.teleport(x, z, Math.atan2(x - d.pts[k + 3], z - d.pts[k + 5]) + dir * Math.PI, false, false, y + 0.1); p.update(1 / 60, keys()); p.setMode(mode); let hops = 0; for (let i = 0; i < 200; i++) { const g = p.grounded; p.update(1 / 60, ahead); if (g && !p.grounded) hops++; } n++; if (hops > 3) bad.push(`${mode} ${x.toFixed(0)},${z.toFixed(0)} ${hops}`); }
+  assert.ok(n > 100, `${n}`); assert.deepEqual(bad, []);
+});
+
+test('the bicycle turns on the spot, and a low ledge is a fall, not a jerk', () => {
+  const p = start(0, 0); p.setMode('bike'); run(p, keys({ move: { x: -1, y: 0 } }), 1); assert.ok(p.heading > 1 && p.speed < 0.1, `${p.heading}`);
+  const q = start(0, 0), g = q.pos.y; q.pos.y = g + 0.5; q.grounded = true; q.update(1 / 60, keys()); assert.ok(!q.grounded && q.pos.y > g + 0.45, `${q.pos.y - g}`); run(q, keys(), 0.5); assert.ok(q.grounded && q.pos.y === g);
+});
+
+test('off a roof one falls in an arc and carries on, on foot and on the bicycle', () => {
+  let n = 0; for (const b of houses.filter(q => q.h < 12).filter((_, i) => i % 4 === 0)) for (const mode of ['walk', 'bike'] as const) { const m = centroid(b.rings[0]), top = b.gMean + b.h; if (Math.max(Math.abs(m.x), Math.abs(m.z)) > H - 90 || !inPolygon(m.x, m.z, b.rings) || town.floor(m.x, m.z, top) !== top || town.blocked(m.x, m.z, top, 0.5)) continue;
+    const p = start(m.x, m.z); p.pos.set(m.x, top + 0.3, m.z); p.grounded = false; p.setMode(mode); run(p, keys(), 0.5); if (p.pos.y !== top) continue; let step = 0, before = top, landed = false; for (let i = 0; i < 480 && !landed; i++) { p.update(1 / 60, ahead); step = Math.max(step, before - p.pos.y); before = p.pos.y; landed = p.grounded && p.pos.y < top - 2; } if (!landed) continue;
+    const free = Math.sqrt(36 * (top - p.pos.y)) / 60; assert.ok(step < free + 0.01, `${b.id} ${mode} ${step} ${free}`); assert.ok(p.speed > 1 || mode === 'walk', b.id); n++; }
   assert.ok(n > 20, `${n}`);
 });
 
