@@ -134,7 +134,7 @@ async function phone() {
   const p = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
   check('폰: 터치 UI와 낮은 품질 자동 선택', await p.evaluate(() => document.body.classList.contains('touch') && (document.getElementById('quality') as HTMLSelectElement).value === 'low'));
   const layout = () => p.evaluate(() => {
-    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'b-bike', 'b-view', 'b-street', 'stick'], bad: string[] = [];
+    const box = (id: string) => document.getElementById(id)!.getBoundingClientRect(), ids = ['menu-btn', 'where', 'map-box', 'b-fly', 'b-run', 'b-up', 'b-bike', 'b-view', 'b-speed', 'b-over', 'b-street', 'stick'], bad: string[] = [];
     ids.forEach((a, i) => { const r = box(a); if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) bad.push(a + ' 화면 밖'); for (const b of ids.slice(i + 1)) { const q = box(b); if (r.left < q.right && q.left < r.right && r.top < q.bottom && q.top < r.bottom) bad.push(a + '/' + b + ' 겹침'); } });
     return bad;
   });
@@ -146,7 +146,96 @@ async function phone() {
   bad = await layout(); check('폰 가로: 버튼이 겹치거나 잘리지 않음', !bad.length, bad.join(', ')); await p.screenshot({ path: `${OUT}/12-phone-landscape.png` });
 }
 
+/** True when the player stands within the outline of a building. */
+const indoors = (p: Page) => p.evaluate(() => { const { x, z } = __world.player.pos, inRing = (r: number[]) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < ((r[j] - r[i]) * (z - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+  // A low house dug into a slope may lie below the grass one stands on: it must be in the way as well.
+  return __world.physics.blocked(x, z, __world.player.pos.y, 0.01) && [...__world.streamer.chunks.values()].flatMap((c: any) => c.data.buildings).some((b: any) => !b.part && b.kind !== 'roof' && b.minH < 2.2 && b.rings.reduce((c: boolean, r: number[]) => c !== inRing(r), false)); });
+const settle = (p: Page) => p.waitForFunction(() => !__world.player.waiting && !__world.player.travelling, null, { timeout: 8000 });
+
+async function controls() {
+  const p = await open('?quality=low', { viewport: { width: 1100, height: 700 } }), at = () => p.evaluate(() => ({ x: __world.player.pos.x, y: __world.player.pos.y, z: __world.player.pos.z, yaw: __world.player.yaw, pitch: __world.player.pitch, speed: __world.player.speed, fly: __world.player.flying, view: __world.player.view, d: __world.settings.distance }));
+  const hint = await p.isVisible('#hint'); await p.screenshot({ path: `${OUT}/40-pc-start.png` });
+  // Speed and the way covered, with real keys on a real street.
+  const got: string[] = []; let right = true;
+  for (const [key, v] of [['1', 1.8], ['2', 5], ['3', 10], ['4', 25]] as const) {
+    await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); await p.keyboard.press(key); await p.keyboard.down('w'); await p.waitForTimeout(900);
+    const r = await p.evaluate(() => new Promise<number>(done => { const a = __world.player.pos.clone(), t = performance.now(), f = (n: number) => n - t < 700 ? requestAnimationFrame(f) : done(Math.hypot(__world.player.pos.x - a.x, __world.player.pos.z - a.z) / ((n - t) / 1000)); requestAnimationFrame(f); }));
+    await p.keyboard.up('w'); got.push(`${v} → ${r.toFixed(1)}`); right &&= Math.abs(r - v) < v * 0.12 + 0.1;
+  }
+  check('1~4: 네 가지 이동 속도', right, got.join(', ') + ' m/s'); await p.keyboard.press('2');
+  const d0 = (await at()).d; await p.mouse.move(550, 350); await p.mouse.wheel(0, 300); await p.waitForTimeout(200); const d1 = (await at()).d; for (let i = 0; i < 12; i++) await p.mouse.wheel(0, -300); await p.waitForTimeout(200); const near = (await at()).view; await p.mouse.wheel(0, 300); await p.waitForTimeout(200);
+  check('휠: 카메라 거리와 1인칭', d1 > d0 && near === 'first' && (await at()).view === 'third', `${d0.toFixed(1)} → ${d1.toFixed(1)} m → ${near}`);
+  await p.mouse.click(550, 350); const locked = await p.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS', null, { timeout: 2000 }).then(() => true, () => false); await p.waitForTimeout(250);
+  const y0 = await at(); await p.mouse.move(650, 380, { steps: 5 }); await p.waitForTimeout(150); const y1 = await at(); check('마우스: 클릭하면 시점 조작, 안내는 사라짐', hint && locked && y0.yaw - y1.yaw > 0.1 && y1.pitch < y0.pitch && !(await p.isVisible('#hint')), `${((y0.yaw - y1.yaw) * 57.3).toFixed(0)}도`);
+  await p.keyboard.press('Space'); await p.waitForTimeout(150); const hop = (await at()).y - y1.y; check('Space: 점프', hop > 0.3, `${hop.toFixed(2)} m`);
+  await p.keyboard.press('k'); await p.waitForTimeout(100);
+  // Up, look round, and down again on foot.
+  await p.keyboard.press('o'); await settle(p); await p.waitForTimeout(500); const up = await at(); await p.screenshot({ path: `${OUT}/41-overview.png` }); const offered = await p.textContent('#land'); await p.keyboard.down('d'); await p.waitForTimeout(1500); await p.keyboard.up('d'); await p.waitForTimeout(500);
+  const t = await p.evaluate(() => __world.target && { x: __world.target.x, z: __world.target.z }); await p.keyboard.press('Enter'); await p.waitForTimeout(200); await settle(p); await p.waitForTimeout(700); const down = await at(); await p.screenshot({ path: `${OUT}/42-landed.png` });
+  check('O, Enter: 하늘에서 보고 고른 곳으로 내려가 걷기', up.fly && !down.fly && !!t && Math.hypot(down.x - t.x, down.z - t.z) < 70 && !(await indoors(p)) && /내려가기/.test(offered ?? ''), `높이 ${(up.y - down.y).toFixed(0)} m, 고른 곳에서 ${t ? Math.hypot(down.x - t.x, down.z - t.z).toFixed(0) : '?'} m, ${offered}`);
+  await p.keyboard.press('f'); await p.waitForTimeout(900); const risen = (await at()).y - down.y; await p.keyboard.down('Space'); await p.waitForTimeout(1500); await p.keyboard.up('Space'); await p.mouse.wheel(0, -600); await p.waitForTimeout(100); await p.keyboard.down('w'); await p.waitForTimeout(900); const fast = await at(); await p.keyboard.up('w'); await p.keyboard.press('f'); await p.waitForTimeout(1500); const back = await p.evaluate(() => __world.player.grounded);
+  check('F: 비행과 착지', risen > 5 && fast.speed > 30 && back, `${risen.toFixed(0)} m 상승, ${fast.speed.toFixed(0)} m/s`);
+  // A button or slider used with the mouse does not keep Enter and Home for itself.
+  await p.evaluate(() => document.exitPointerLock()); await p.click('#menu-btn'); await p.click('#menu-btn'); await p.keyboard.press('o'); await settle(p); await p.waitForTimeout(600); await p.keyboard.press('Enter'); await p.waitForTimeout(200); await settle(p); const entered = !(await at()).fly && !(await p.isVisible('#menu'));
+  await p.click('#menu-btn'); await p.evaluate(() => document.querySelectorAll('#menu details').forEach(d => ((d as HTMLDetailsElement).open = true))); await p.click('#set-run'); const ran = await p.evaluate(() => __world.settings.run); await p.keyboard.press('Home'); await p.waitForTimeout(200); await settle(p);
+  const homed = await p.evaluate(v => __world.settings.run === v && Math.hypot(__world.player.pos.x - __world.world.spawn.x, __world.player.pos.z - __world.world.spawn.z) < 10, ran); await p.focus('#set-run'); await p.keyboard.press('ArrowRight'); const stepped = await p.evaluate(v => __world.settings.run > v, ran); await p.click('#menu-btn');
+  check('메뉴를 쓴 뒤에도 Enter와 Home이 게임 키, Tab으로 고른 막대는 화살표로 조절', entered && homed && stepped, `${entered} ${homed} ${stepped}`);
+  // A drag that ends where it began leaves nothing behind that a later drag would bring back.
+  await p.click('#menu-btn'); const drag = async (id: string, to: number[]) => { await p.locator(id).scrollIntoViewIfNeeded(); const b = (await p.locator(id).boundingBox())!, v = await p.$eval(id, e => { const r = e as HTMLInputElement; return (Number(r.value) - Number(r.min)) / (Number(r.max) - Number(r.min)); }), x = (q: number) => b.x + 8 + (b.width - 16) * q; await p.mouse.move(x(v), b.y + b.height / 2); await p.mouse.down(); for (const t of to) await p.mouse.move(x(t < 0 ? v : t), b.y + b.height / 2, { steps: 4 }); await p.mouse.up(); };
+  const paces = () => p.evaluate(() => ['walk', 'run', 'sprint', 'rapid'].map(k => __world.settings[k])); await p.fill('#set-run', '7'); const was = await paces(); await drag('#set-rapid', [0.02, -1]); const same = await paces(); await p.getByText('조작 설정 처음으로').click(); await drag('#set-walk', [0.4]); const fresh = await paces(); await p.click('#menu-btn');
+  check('속도 막대: 끌었다 되돌리면 그대로, 처음으로 되돌린 값이 유지됨', was.every((v, i) => Math.abs(v - same[i]) < 1.1) && was[1] === same[1] && fresh[1] === 5, `${was} / ${same} / ${fresh}`);
+  // Settings and saved places outlive the page.
+  await p.evaluate(() => document.exitPointerLock()); await p.click('#menu-btn'); await p.evaluate(() => document.querySelectorAll('#menu details').forEach(d => ((d as HTMLDetailsElement).open = true))); await p.fill('#set-run', '7'); await p.uncheck('#set-avatar'); await p.screenshot({ path: `${OUT}/43-settings.png` }); await p.click('#menu-btn');
+  await p.keyboard.press('i'); await p.fill('#info-text', '벽이 더 밝음 w1234'); await p.click('#info-save'); const still = await at();
+  await p.reload(); await ready(p); const kept = await p.evaluate(() => ({ run: __world.settings.run, avatar: __world.settings.avatar, gait: __world.settings.gait, spots: __world.saved.spots.length, remark: __world.saved.remarks[0]?.text }));
+  check('설정, 저장한 위치, 개선 메모가 새로 열어도 남음', kept.run === 7 && !kept.avatar && kept.gait === 'run' && kept.spots === 1 && kept.remark === '벽이 더 밝음 w1234' && Math.abs(still.speed) < 1, JSON.stringify(kept));
+  // Damaged entries are left out instead of breaking the page.
+  await p.evaluate(() => { localStorage.setItem('world-settings-1', '{"quality":"constructor","run":"x"}'); localStorage.setItem('world-spots-1', '[{"name":"a","x":1,"z":2,"yaw":"abc"},{"name":"b","x":1,"z":2,"yaw":0}]'); localStorage.setItem('world-remarks-1', '[{"title":"a","text":"b","id":"","x":1,"lat":1}]'); });
+  await p.reload(); await ready(p); const mended = await p.evaluate(() => ({ w: __world.renderer.domElement.width, run: __world.settings.run, spots: __world.saved.spots.length, remarks: __world.saved.remarks.length })); check('망가진 저장 값은 무시', mended.w > 300 && mended.run === 5 && mended.spots === 1 && mended.remarks === 0, JSON.stringify(mended));
+}
+
+/** Anywhere one may ask to go, arrival is on free ground. */
+async function arrivals() {
+  const p = await open('?quality=low', { viewport: { width: 700, height: 450 } });
+  let bad = 0, seed = 7; const N = 80, rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, where: string[] = [];
+  for (let i = 0; i < N; i++) { const x = rnd() * 2200 - 1100, z = i % 2 ? rnd() * 2200 - 1100 : Math.round(rnd() * 8 - 4) * 250 + rnd() * 40 - 20; await p.evaluate(([x, z]) => __world.player.teleport(x, z), [x, z]); await settle(p); if (i % 4 === 0) await p.waitForTimeout(400); const q = await p.evaluate(() => { const o = __world.player.pos; return o.y - __world.physics.terrain(o.x, o.z); }); if (q < -0.01 || (await indoors(p))) { bad++; where.push(`${x.toFixed(0)},${z.toFixed(0)}`); } }
+  check('아무 곳으로 이동해도 건물 안이나 땅속이 아님', bad === 0, `${N}곳 중 ${bad} ${where.slice(0, 5).join(' ')}`);
+}
+
+async function touchControls() {
+  const p = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }), cdp = await p.context().newCDPSession(p), touch = (type: string, pts: [number, number, number][]) => cdp.send('Input.dispatchTouchEvent', { type: type as any, touchPoints: pts.map(([id, x, y]) => ({ id, x, y })) });
+  const at = () => p.evaluate(() => ({ x: __world.player.pos.x, z: __world.player.pos.z, yaw: __world.player.yaw, speed: __world.player.speed, fly: __world.player.flying, d: __world.settings.distance, zoom: visualViewport!.scale, scroll: scrollY }));
+  const push = async (dy: number) => { await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); await touch('touchStart', [[1, 90, 560]]); await touch('touchMove', [[1, 90, 560 - dy]]); await p.waitForTimeout(1100); const v = (await at()).speed; await touch('touchEnd', []); await p.waitForTimeout(400); return v; };
+  const soft = await push(25), full = await push(80); check('터치: 스틱을 미는 만큼 빨라짐', soft > 0.5 && soft < full * 0.75 && full > 4.5, `${soft.toFixed(1)} / ${full.toFixed(1)} m/s`);
+  // Both thumbs at the very same moment: one moves, the other looks.
+  await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); let both = true; const seen: string[] = [];
+  for (const wait of [0, 80]) { const s0 = await at(); if (wait) { await touch('touchStart', [[1, 90, 560]]); await p.waitForTimeout(wait); } await touch('touchStart', [[1, 90, 560], [2, 310, 330]]); for (let k = 1; k <= 5; k++) await touch('touchMove', [[1, 90, 560 - k * 14], [2, 310 - k * 12, 330]]); await p.waitForTimeout(800); const s1 = await at(); await touch('touchEnd', []); await p.waitForTimeout(400); const far = Math.hypot(s1.x - s0.x, s1.z - s0.z), turn = Math.abs(s1.yaw - s0.yaw); seen.push(`${far.toFixed(1)} m ${(turn * 57.3).toFixed(0)}도`); both &&= far > 1.5 && turn > 0.2 && s1.d === s0.d; }
+  check('터치: 두 엄지를 동시에 대도 이동과 시점이 함께 됨', both, seen.join(', '));
+  const a = await at(); await touch('touchStart', [[1, 340, 330]]); for (let x = 320; x >= 200; x -= 20) await touch('touchMove', [[1, x, 330]]); await touch('touchEnd', []); await p.waitForTimeout(150); const turn = Math.abs(Math.atan2(Math.sin((await at()).yaw - a.yaw), Math.cos((await at()).yaw - a.yaw))) * 57.3; check('터치: 한 번 밀어 60도 넘게 돌아봄', turn > 60, `140px에 ${turn.toFixed(0)}도`);
+  const b = await at(); await touch('touchStart', [[1, 220, 300], [2, 300, 300]]); for (let k = 1; k <= 5; k++) await touch('touchMove', [[1, 220 + k * 6, 300], [2, 300 - k * 6, 300]]); await touch('touchEnd', []); await p.waitForTimeout(150); const c = await at();
+  check('터치: 두 손가락으로 카메라 거리, 페이지는 확대되지 않음', c.d > b.d * 1.2 && c.zoom === 1 && c.scroll === 0, `${b.d.toFixed(1)} → ${c.d.toFixed(1)} m`);
+  await p.tap('#b-speed'); const gait = await p.evaluate(() => __world.settings.gait); await p.tap('#b-over'); await settle(p); await p.waitForTimeout(400); await p.screenshot({ path: `${OUT}/44-phone-overview.png` }); const up = await at(), box = await p.locator('#land').boundingBox(); await p.tap('#land'); await p.waitForTimeout(200); await settle(p); await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/45-phone-landed.png` });
+  check('터치: 속도 버튼, 하늘에서 보고 내려가기', gait === 'sprint' && up.fly && !(await at()).fly && !!box && box.x >= 0 && box.x + box.width <= 390 && !(await indoors(p)), gait);
+  await p.setViewportSize({ width: 844, height: 390 }); await p.tap('#b-over'); await settle(p); await p.waitForTimeout(500); await p.screenshot({ path: `${OUT}/46-phone-landscape-overview.png` });
+}
+
 async function performance_() {
+  {
+    // Fast exploring: frame times at 25 m/s on foot and 100 m/s in the air, answer to the mouse, memory.
+    const p = await open('?quality=high', { viewport: { width: 1600, height: 900 } }); await p.waitForTimeout(800);
+    const r = await p.evaluate(async () => {
+      const W = __world, pl = W.player, frame = () => new Promise<number>(r => requestAnimationFrame(r)), out: string[] = [], res: number[] = []; let ok = true;
+      for (const [name, fly, v, yaw, x, z] of [['고속 탐색 25 m/s', false, 25, 3.1276, -154, 37], ['고속 탐색 최고 40 m/s', false, 40, 3.1276, -154, 37], ['비행 100 m/s', true, 100, -Math.PI / 2, -900, 0]] as const) {
+        W.setFly(fly); pl.teleport(x, z, yaw); while (pl.waiting) await frame(); W.settings.gait = 'rapid'; W.settings.rapid = Math.min(40, v); W.settings.fly = 100; for (let i = 0; i < 40; i++) await frame();
+        dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w' })); const t: number[] = []; let last = await frame(), waits = 0, top = 0; const t0 = last;
+        while (last - t0 < 6000) { const n = await frame(); t.push(n - last); last = n; top = Math.max(top, pl.speed); if (!W.physics.ready(pl.pos.x, pl.pos.z)) waits++; } dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w' }));
+        t.sort((a, b) => a - b); const fps = (1000 * t.length) / t.reduce((a, b) => a + b, 0); ok &&= fps > 50 && waits === 0 && top > v * 0.9; out.push(`${name}: 평균 ${fps.toFixed(1)} FPS, 99% ${t[Math.floor(t.length * 0.99)].toFixed(1)} ms, 최대 ${t.at(-1)!.toFixed(0)} ms, 50ms 초과 ${t.filter(v => v > 50).length}회, 최고 ${top.toFixed(0)} m/s, 미로딩 ${waits}`);
+      }
+      for (let i = 0; i < 20; i++) { const y = W.camera.rotation.y, t = performance.now(); W.input.look.x += 0.05; while (W.camera.rotation.y === y) await frame(); res.push(performance.now() - t); await frame(); }
+      return { ok, out, answer: res.sort((a, b) => a - b)[10], heap: ((performance as any).memory?.usedJSHeapSize ?? 0) / 1e6 };
+    });
+    for (const l of r.out) console.log(l); check('빠르게 움직여도 50 FPS 이상, 땅이 먼저 준비됨', r.ok, `시점 반응 ${r.answer.toFixed(0)} ms, 메모리 ${r.heap.toFixed(0)} MB`); await p.context().close();
+  }
   for (const [name, q, opt] of [['데스크톱 1080p 높음', '?quality=high', { viewport: { width: 1920, height: 1080 } }], ['낮음 (태블릿 설정, 이 PC에서)', '?quality=low', { viewport: { width: 1180, height: 820 }, deviceScaleFactor: 2 }]] as const) {
     const p = await open(q, opt); await p.waitForTimeout(1000);
     const r = await p.evaluate(() => new Promise<any>(done => {
@@ -163,7 +252,7 @@ const gpu = await (async () => { const p = await browser.newPage(); const g = aw
 console.log('GPU:', gpu);
 await (await open('?quality=low', desktop)).context().close();
 // --only=views,skies picks groups; --perf-only skips straight to the measurement.
-const groups: Record<string, () => Promise<void>> = { views, walking, tablet, phone, exploring, skies, street }, only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(',');
+const groups: Record<string, () => Promise<void>> = { views, walking, tablet, phone, exploring, controls, touchControls, arrivals, skies, street }, only = process.argv.find(a => a.startsWith('--only='))?.slice(7).split(',');
 const chosen = process.argv.includes('--perf-only') ? [] : Object.keys(groups).filter(g => !only || only.includes(g));
 const settled = await Promise.allSettled(chosen.map(g => groups[g]()));
 settled.forEach((s, i) => { if (s.status === 'rejected') check(chosen[i], false, String(s.reason).slice(0, 400)); });
