@@ -59,7 +59,7 @@ async function main() {
   scene.add(far);
 
   const settings = loadSettings();
-  let quality: Quality = [params.get('quality'), settings.quality].find((q): q is Quality => !!q && q in QUALITY) ?? (touch ? 'low' : 'high');
+  let quality: Quality = [params.get('quality'), settings.quality].find((q): q is Quality => !!q && Object.hasOwn(QUALITY, q)) ?? (touch ? 'low' : 'high');
   const physics = new WorldPhysics(world.halfExtent, world.chunkSize, world.terrainCell);
   const streamer = new WorldStreamer(scene, world, url, physics, facades, QUALITY[quality]);
   const player = new Player(physics, world.halfExtent, settings), input = new Input(canvas, $('stick'), settings), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map')), street = new StreetView(proj);
@@ -117,7 +117,7 @@ async function main() {
   const placeName = (x: number, z: number) => { let best = 45, name = ''; for (const [n, a, b] of world.numbered) { const d = Math.hypot(a - x, b - z); if (d < best) { best = d; name = `${n}동`; } } return name || nearestPlace(world, x, z).replace(/ 부근$/, '') || roadAt(streamer.chunks.values(), x, z) || ''; };
   const land = () => { if (!player.flying || !target) return; player.land(target.x, target.z, () => setMode('walk')); target = null; $('land').hidden = true; };
   const overview = () => { toggleMenu(false); if (player.waiting || player.travelling) return; player.overview(); setMode('fly'); say('둘러보다가 가운데 원을 원하는 곳에 맞추고 내려가세요'); };
-  const saved = new Saved(s => { toggleMenu(false); player.teleport(s.x, s.z, s.yaw); }, say), keepSpot = () => { const p = player.pos; saved.addSpot({ name: placeName(p.x, p.z) || '이름 없는 곳', x: p.x, z: p.z, yaw: player.yaw }); };
+  const saved = new Saved(s => { toggleMenu(false); player.teleport(s.x, s.z, s.yaw, true, false, s.y ?? null); }, say), keepSpot = () => { const p = player.pos; saved.addSpot({ name: placeName(p.x, p.z) || '이름 없는 곳', x: p.x, z: p.z, yaw: player.yaw, ...(player.flying ? {} : { y: p.y }) }); };
   const home = () => { if (player.flying) setMode('walk'); player.teleport(world.spawn.x, world.spawn.z, world.spawn.yaw); }, unstick = () => { if (player.flying) setMode('walk'); player.unstick(); say('가까운 빈 곳으로 옮겼습니다'); };
   const snapshot = () => {
     // Drawn and read in one go, because the picture is gone once the browser has shown it.

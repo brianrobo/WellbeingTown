@@ -148,7 +148,8 @@ async function phone() {
 
 /** True when the player stands within the outline of a building. */
 const indoors = (p: Page) => p.evaluate(() => { const { x, z } = __world.player.pos, inRing = (r: number[]) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > z) !== (r[j + 1] > z) && x < ((r[j] - r[i]) * (z - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
-  return [...__world.streamer.chunks.values()].flatMap((c: any) => c.data.buildings).some((b: any) => !b.part && b.kind !== 'roof' && b.minH < 2.2 && b.rings.reduce((c: boolean, r: number[]) => c !== inRing(r), false)); });
+  // A low house dug into a slope may lie below the grass one stands on: it must be in the way as well.
+  return __world.physics.blocked(x, z, __world.player.pos.y, 0.01) && [...__world.streamer.chunks.values()].flatMap((c: any) => c.data.buildings).some((b: any) => !b.part && b.kind !== 'roof' && b.minH < 2.2 && b.rings.reduce((c: boolean, r: number[]) => c !== inRing(r), false)); });
 const settle = (p: Page) => p.waitForFunction(() => !__world.player.waiting && !__world.player.travelling, null, { timeout: 8000 });
 
 async function controls() {
@@ -174,18 +175,26 @@ async function controls() {
   check('O, Enter: 하늘에서 보고 고른 곳으로 내려가 걷기', up.fly && !down.fly && !!t && Math.hypot(down.x - t.x, down.z - t.z) < 70 && !(await indoors(p)) && /내려가기/.test(offered ?? ''), `높이 ${(up.y - down.y).toFixed(0)} m, 고른 곳에서 ${t ? Math.hypot(down.x - t.x, down.z - t.z).toFixed(0) : '?'} m, ${offered}`);
   await p.keyboard.press('f'); await p.waitForTimeout(900); const risen = (await at()).y - down.y; await p.keyboard.down('Space'); await p.waitForTimeout(1500); await p.keyboard.up('Space'); await p.mouse.wheel(0, -600); await p.waitForTimeout(100); await p.keyboard.down('w'); await p.waitForTimeout(900); const fast = await at(); await p.keyboard.up('w'); await p.keyboard.press('f'); await p.waitForTimeout(1500); const back = await p.evaluate(() => __world.player.grounded);
   check('F: 비행과 착지', risen > 5 && fast.speed > 30 && back, `${risen.toFixed(0)} m 상승, ${fast.speed.toFixed(0)} m/s`);
+  // A button or slider used with the mouse does not keep Enter and Home for itself.
+  await p.evaluate(() => document.exitPointerLock()); await p.click('#menu-btn'); await p.click('#menu-btn'); await p.keyboard.press('o'); await settle(p); await p.waitForTimeout(600); await p.keyboard.press('Enter'); await p.waitForTimeout(200); await settle(p); const entered = !(await at()).fly && !(await p.isVisible('#menu'));
+  await p.click('#menu-btn'); await p.evaluate(() => document.querySelectorAll('#menu details').forEach(d => ((d as HTMLDetailsElement).open = true))); await p.click('#set-run'); const ran = await p.evaluate(() => __world.settings.run); await p.keyboard.press('Home'); await p.waitForTimeout(200); await settle(p);
+  const homed = await p.evaluate(v => __world.settings.run === v && Math.hypot(__world.player.pos.x - __world.world.spawn.x, __world.player.pos.z - __world.world.spawn.z) < 10, ran); await p.focus('#set-run'); await p.keyboard.press('ArrowRight'); const stepped = await p.evaluate(v => __world.settings.run > v, ran); await p.click('#menu-btn');
+  check('메뉴를 쓴 뒤에도 Enter와 Home이 게임 키, Tab으로 고른 막대는 화살표로 조절', entered && homed && stepped, `${entered} ${homed} ${stepped}`);
   // Settings and saved places outlive the page.
   await p.evaluate(() => document.exitPointerLock()); await p.click('#menu-btn'); await p.evaluate(() => document.querySelectorAll('#menu details').forEach(d => ((d as HTMLDetailsElement).open = true))); await p.fill('#set-run', '7'); await p.uncheck('#set-avatar'); await p.screenshot({ path: `${OUT}/43-settings.png` }); await p.click('#menu-btn');
   await p.keyboard.press('i'); await p.fill('#info-text', '벽이 더 밝음 w1234'); await p.click('#info-save'); const still = await at();
   await p.reload(); await ready(p); const kept = await p.evaluate(() => ({ run: __world.settings.run, avatar: __world.settings.avatar, gait: __world.settings.gait, spots: __world.saved.spots.length, remark: __world.saved.remarks[0]?.text }));
   check('설정, 저장한 위치, 개선 메모가 새로 열어도 남음', kept.run === 7 && !kept.avatar && kept.gait === 'run' && kept.spots === 1 && kept.remark === '벽이 더 밝음 w1234' && Math.abs(still.speed) < 1, JSON.stringify(kept));
+  // Damaged entries are left out instead of breaking the page.
+  await p.evaluate(() => { localStorage.setItem('world-settings-1', '{"quality":"constructor","run":"x"}'); localStorage.setItem('world-spots-1', '[{"name":"a","x":1,"z":2,"yaw":"abc"},{"name":"b","x":1,"z":2,"yaw":0}]'); localStorage.setItem('world-remarks-1', '[{"title":"a","text":"b","id":"","x":1,"lat":1}]'); });
+  await p.reload(); await ready(p); const mended = await p.evaluate(() => ({ w: __world.renderer.domElement.width, run: __world.settings.run, spots: __world.saved.spots.length, remarks: __world.saved.remarks.length })); check('망가진 저장 값은 무시', mended.w > 300 && mended.run === 5 && mended.spots === 1 && mended.remarks === 0, JSON.stringify(mended));
 }
 
 /** Anywhere one may ask to go, arrival is on free ground. */
 async function arrivals() {
   const p = await open('?quality=low', { viewport: { width: 700, height: 450 } });
   let bad = 0, seed = 7; const N = 80, rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, where: string[] = [];
-  for (let i = 0; i < N; i++) { const x = rnd() * 1800 - 900, z = rnd() * 1800 - 900; await p.evaluate(([x, z]) => __world.player.teleport(x, z), [x, z]); await settle(p); const q = await p.evaluate(() => { const o = __world.player.pos; return o.y - __world.physics.terrain(o.x, o.z); }); if (q < -0.01 || (await indoors(p))) { bad++; where.push(`${x.toFixed(0)},${z.toFixed(0)}`); } }
+  for (let i = 0; i < N; i++) { const x = rnd() * 2200 - 1100, z = i % 2 ? rnd() * 2200 - 1100 : Math.round(rnd() * 8 - 4) * 250 + rnd() * 40 - 20; await p.evaluate(([x, z]) => __world.player.teleport(x, z), [x, z]); await settle(p); if (i % 4 === 0) await p.waitForTimeout(400); const q = await p.evaluate(() => { const o = __world.player.pos; return o.y - __world.physics.terrain(o.x, o.z); }); if (q < -0.01 || (await indoors(p))) { bad++; where.push(`${x.toFixed(0)},${z.toFixed(0)}`); } }
   check('아무 곳으로 이동해도 건물 안이나 땅속이 아님', bad === 0, `${N}곳 중 ${bad} ${where.slice(0, 5).join(' ')}`);
 }
 
@@ -194,6 +203,10 @@ async function touchControls() {
   const at = () => p.evaluate(() => ({ x: __world.player.pos.x, z: __world.player.pos.z, yaw: __world.player.yaw, speed: __world.player.speed, fly: __world.player.flying, d: __world.settings.distance, zoom: visualViewport!.scale, scroll: scrollY }));
   const push = async (dy: number) => { await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); await touch('touchStart', [[1, 90, 560]]); await touch('touchMove', [[1, 90, 560 - dy]]); await p.waitForTimeout(1100); const v = (await at()).speed; await touch('touchEnd', []); await p.waitForTimeout(400); return v; };
   const soft = await push(25), full = await push(80); check('터치: 스틱을 미는 만큼 빨라짐', soft > 0.5 && soft < full * 0.75 && full > 4.5, `${soft.toFixed(1)} / ${full.toFixed(1)} m/s`);
+  // Both thumbs at the very same moment: one moves, the other looks.
+  await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); let both = true; const seen: string[] = [];
+  for (const wait of [0, 80]) { const s0 = await at(); if (wait) { await touch('touchStart', [[1, 90, 560]]); await p.waitForTimeout(wait); } await touch('touchStart', [[1, 90, 560], [2, 310, 330]]); for (let k = 1; k <= 5; k++) await touch('touchMove', [[1, 90, 560 - k * 14], [2, 310 - k * 12, 330]]); await p.waitForTimeout(800); const s1 = await at(); await touch('touchEnd', []); await p.waitForTimeout(400); const far = Math.hypot(s1.x - s0.x, s1.z - s0.z), turn = Math.abs(s1.yaw - s0.yaw); seen.push(`${far.toFixed(1)} m ${(turn * 57.3).toFixed(0)}도`); both &&= far > 1.5 && turn > 0.2 && s1.d === s0.d; }
+  check('터치: 두 엄지를 동시에 대도 이동과 시점이 함께 됨', both, seen.join(', '));
   const a = await at(); await touch('touchStart', [[1, 340, 330]]); for (let x = 320; x >= 200; x -= 20) await touch('touchMove', [[1, x, 330]]); await touch('touchEnd', []); await p.waitForTimeout(150); const turn = Math.abs(Math.atan2(Math.sin((await at()).yaw - a.yaw), Math.cos((await at()).yaw - a.yaw))) * 57.3; check('터치: 한 번 밀어 60도 넘게 돌아봄', turn > 60, `140px에 ${turn.toFixed(0)}도`);
   const b = await at(); await touch('touchStart', [[1, 220, 300], [2, 300, 300]]); for (let k = 1; k <= 5; k++) await touch('touchMove', [[1, 220 + k * 6, 300], [2, 300 - k * 6, 300]]); await touch('touchEnd', []); await p.waitForTimeout(150); const c = await at();
   check('터치: 두 손가락으로 카메라 거리, 페이지는 확대되지 않음', c.d > b.d * 1.2 && c.zoom === 1 && c.scroll === 0, `${b.d.toFixed(1)} → ${c.d.toFixed(1)} m`);

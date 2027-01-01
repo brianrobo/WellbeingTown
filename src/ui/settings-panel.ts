@@ -1,10 +1,10 @@
 /** Sliders and switches for everything in player/settings.ts. */
-import { DEFAULTS, GAITS, GAIT_NAME, LIMITS, type Gait, type Settings, type Tunable } from '../player/settings.ts';
+import { DEFAULTS, GAITS, GAIT_NAME, LIMITS, spread, type Gait, type Settings, type Tunable } from '../player/settings.ts';
 import { $ } from './hud.ts';
 
-const speed = (v: number) => `${v.toFixed(0)} m/s · ${(v * 3.6).toFixed(0)} km/h`, times = (v: number) => `${v.toFixed(1)}배`, metres = (v: number) => `${v.toFixed(1)} m`;
+const speed = (v: number) => `${Number(v.toFixed(1))} m/s · ${(v * 3.6).toFixed(0)} km/h`, times = (v: number) => `${v.toFixed(1)}배`, metres = (v: number) => `${v.toFixed(1)} m`;
 const ROWS: [Tunable, string, number, (v: number) => string][] = [
-  ['run', '기본(달리기) 속도', 0.5, speed], ['sprint', '빠른 달리기 속도', 1, speed], ['fly', '비행 속도', 5, speed], ['mouse', '마우스 감도', 0.1, times], ['touch', '터치 감도', 0.1, times],
+  ['walk', '걷기 속도', 0.1, v => `${v.toFixed(1)} m/s · ${(v * 3.6).toFixed(0)} km/h`], ['run', '달리기 속도', 0.5, speed], ['sprint', '빠른 달리기 속도', 1, speed], ['rapid', '고속 탐색 속도', 1, speed], ['fly', '비행 속도', 5, speed], ['mouse', '마우스 감도', 0.1, times], ['touch', '터치 감도', 0.1, times],
   ['distance', '카메라 거리', 0.2, metres], ['height', '카메라 높이', 0.1, metres], ['fov', '시야각', 1, v => `${v.toFixed(0)}°`],
 ];
 const SWITCHES: ['shadow' | 'avatar' | 'follow', string][] = [['shadow', '그림자'], ['avatar', '캐릭터 표시'], ['follow', '터치 이동 방향으로 시점 따라가기']];
@@ -16,7 +16,7 @@ export function setupSettings(s: Settings, changed: () => void) {
     const l = document.createElement('label'), head = document.createElement('span'), out = document.createElement('output'), r = document.createElement('input');
     head.textContent = `${text} `; head.append(out); r.type = 'range'; r.id = `set-${k}`; r.min = String(LIMITS[k][0]); r.max = String(LIMITS[k][1]); r.step = String(step); l.append(head, r); nodes.push(l);
     const show = () => { r.value = String(s[k]); out.textContent = format(s[k]); }; shown.push(show);
-    r.oninput = () => { s[k] = Number(r.value); out.textContent = format(s[k]); changed(); };
+    r.oninput = () => { s[k] = Number(r.value); if ((GAITS as readonly string[]).includes(k)) { spread(s, k as Gait); shown.forEach(f => f()); } else show(); changed(); };
   }
   for (const [k, text] of SWITCHES) {
     const l = document.createElement('label'), c = document.createElement('input'); l.className = 'switch'; c.type = 'checkbox'; c.id = `set-${k}`; l.append(c, text); nodes.push(l);

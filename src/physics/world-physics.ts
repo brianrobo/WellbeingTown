@@ -28,6 +28,11 @@ export class WorldPhysics {
     return [c(x), c(z)] as const;
   }
   ready(x: number, z: number) { const [i, j] = this.key(x, z); return this.patches.has(`${i}_${j}`); }
+  /** True once every chunk within r metres is loaded: a house is stored with the chunk its middle lies in, which may be the next one. */
+  readyAround(x: number, z: number, r = 130) {
+    const [i0, j0] = this.key(x - r, z - r), [i1, j1] = this.key(x + r, z + r);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) if (!this.patches.has(`${i}_${j}`)) return false; return true;
+  }
   terrain(x: number, z: number): number | null {
     const [i, j] = this.key(x, z), p = this.patches.get(`${i}_${j}`);
     return p ? sampleGrid(p.heights, p.n, (x - p.x0) / this.cell, (z - p.z0) / this.cell) : null;
@@ -58,6 +63,17 @@ export class WorldPhysics {
   solid(x: number, y: number, z: number) {
     const g = this.terrain(x, z); if (g !== null && y < g + 0.15) return true;
     for (const p of this.near(x, z)) for (const c of p.colliders) if (y < c.top + 0.1 && y > c.bottom && x > c.x0 - 0.3 && x < c.x1 + 0.3 && z > c.z0 - 0.3 && z < c.z1 + 0.3 && inPolygon(x, z, c.rings)) return true;
+    return false;
+  }
+  /** True if the place lies within the outline of a building; cars and benches do not count. */
+  indoors(x: number, z: number) { for (const p of this.near(x, z)) for (const c of p.colliders) if (!c.small && x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && inPolygon(x, z, c.rings)) return true; return false; }
+  /** True while the body overlaps a car, bench or post, as after running through one. */
+  private amongSmall(b: Body, radius: number) {
+    for (const p of this.near(b.x, b.z)) for (const c of p.colliders) {
+      if (!c.small || b.y >= c.top - 0.5 || b.y + 1.7 < c.bottom || b.x < c.x0 - radius || b.x > c.x1 + radius || b.z < c.z0 - radius || b.z > c.z1 + radius) continue;
+      if (inPolygon(b.x, b.z, c.rings)) return true;
+      for (const r of c.rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (closestOnSegment(b.x, b.z, r[j], r[j + 1], r[i], r[i + 1]).d < radius - 0.002) return true;
+    }
     return false;
   }
   /** First thing the line of sight meets, up to far metres; ground gives a height where no chunk is loaded. */
@@ -97,9 +113,9 @@ export class WorldPhysics {
     }
     return false;
   }
-  /** Moves in sub-steps shorter than the radius, so speed can never carry a body through a wall. */
+  /** Moves in sub-steps shorter than the radius, so speed can never carry a body through a wall. Who stands in a car after running through it may walk out. */
   move(b: Body, dx: number, dz: number, radius: number, skipSmall = false) {
-    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.6))), lim = this.half - 3;
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.6))), lim = this.half - 3; skipSmall ||= this.amongSmall(b, radius);
     for (let i = 0; i < n; i++) {
       const ox = b.x, oz = b.z;
       b.x = Math.max(-lim, Math.min(lim, b.x + dx / n)); b.z = Math.max(-lim, Math.min(lim, b.z + dz / n));
@@ -108,9 +124,10 @@ export class WorldPhysics {
   }
   /** Free spot some way off that has a clear view of (x,z), so arrivals see the place, not a wall. */
   viewSpot(x: number, z: number, radius: number) {
+    const lim = this.half - 5;
     for (const r of [38, 50, 28, 20, 65]) for (let k = 0; k < 16; k++) {
       const a = (k / 16) * Math.PI * 2 + Math.PI / 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, y = this.terrain(px, pz);
-      if (y === null || this.blocked(px, pz, y, radius + 1.5)) continue;
+      if (y === null || Math.max(Math.abs(px), Math.abs(pz)) > lim || this.blocked(px, pz, y, radius + 1.5)) continue;
       let clear = true;
       for (let s = 2; s < r * 0.55 && clear; s += 1.5) { const qx = px + ((x - px) * s) / r, qz = pz + ((z - pz) * s) / r, g = this.terrain(qx, qz); clear = g !== null && g < y + 2.5 && !this.blocked(qx, qz, Math.max(g, y), 0.3); }
       if (clear) return { x: px, z: pz, yaw: Math.atan2(-(x - px), -(z - pz)) };
@@ -121,7 +138,7 @@ export class WorldPhysics {
   findFree(x: number, z: number, radius: number) {
     for (let r = 0; r < 120; r += 1.5) for (let k = 0, m = r ? Math.ceil(r * 3) : 1; k < m; k++) {
       const a = (k / m) * Math.PI * 2, px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r, y = this.terrain(px, pz);
-      if (y !== null && !this.blocked(px, pz, y, radius + 0.6)) return { x: px, z: pz };
+      if (y !== null && Math.max(Math.abs(px), Math.abs(pz)) <= this.half - 5 && !this.blocked(px, pz, y, radius + 0.6)) return { x: px, z: pz };
     }
     return { x, z };
   }

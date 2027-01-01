@@ -26,10 +26,16 @@ export class Input {
 
   constructor(canvas: HTMLCanvasElement, stickEl: HTMLElement, settings: Settings) {
     const typing = (e: Event) => (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox') || e.target instanceof HTMLTextAreaElement;
+    // A control used with the mouse or a finger gives the keys back to the game; one reached with Tab keeps its own.
+    let pointer = false; const own = 'button,select,input[type=range],input[type=checkbox]';
+    const release = () => { const a = document.activeElement; if (pointer && a instanceof HTMLElement && a.matches(own)) a.blur(); };
+    addEventListener('pointerdown', () => { pointer = true; }, true); addEventListener('keydown', () => { pointer = false; }, true);
+    addEventListener('click', e => { if (!(e.target instanceof HTMLSelectElement)) release(); }); addEventListener('change', () => { if (document.activeElement instanceof HTMLSelectElement) (document.activeElement as HTMLElement).blur(); });
+    const keeps = (e: KeyboardEvent) => { const t = e.target; return t instanceof HTMLSelectElement || (t instanceof HTMLButtonElement && /^(Enter|NumpadEnter|Space)$/.test(e.code)) || (t instanceof HTMLInputElement && (t.type === 'range' ? /^(Arrow|Home|End|Page)/.test(e.code) : e.code === 'Space')); };
     addEventListener('keydown', e => {
-      // Browser shortcuts such as Ctrl+C are not game keys; Enter on a focused button presses the button.
-      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || (e.code === 'Enter' && e.target instanceof HTMLButtonElement)) return;
-      if (!e.repeat) { this.onKey(e.code); if (e.code === 'Space') this.hop = true; } this.keys.add(e.code); if (/^(Space|Arrow)/.test(e.code)) e.preventDefault();
+      // Browser shortcuts such as Ctrl+C are not game keys.
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || keeps(e)) return;
+      if (!e.repeat) { this.onKey(e.code); if (e.code === 'Space') this.hop = true; } this.keys.add(e.code); if (/^(Space|Arrow|Home)/.test(e.code)) e.preventDefault();
     });
     addEventListener('keyup', e => this.keys.delete(e.code));
     addEventListener('blur', () => { this.keys.clear(); this.held.forEach(n => { if (n !== 'run') this.held.delete(n); }); });
@@ -40,11 +46,12 @@ export class Input {
       if (e.pointerType === 'mouse') { if (document.pointerLockElement !== canvas) canvas.requestPointerLock?.()?.catch?.(() => {}); }
       try { canvas.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
       const others = [...this.drags.values()], first = others[0];
-      // Two fingers put down together are a pinch, wherever they land.
-      if (e.pointerType !== 'mouse' && others.length === 1 && first.stick && e.timeStamp - first.at < 180 && Math.hypot(first.x - first.ox, first.y - first.oy) < 8) { first.stick = false; dropStick(); }
-      const stick = e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.42 && !others.length;
-      this.drags.set(e.pointerId, { x: e.clientX, y: e.clientY, stick: stick || (e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.42 && others.length === 1 && !first.stick && e.timeStamp - first.at >= 180), ox: e.clientX, oy: e.clientY, at: e.timeStamp });
-      if (this.drags.get(e.pointerId)!.stick) { stickEl.style.left = `${e.clientX}px`; stickEl.style.top = `${e.clientY}px`; stickEl.style.bottom = 'auto'; stickEl.classList.add('on'); }
+      // Two fingers put down together and close to each other are a pinch; far apart they are two thumbs, one to move and one to look.
+      const left = e.clientX < innerWidth * 0.42, close = !!first && ((left && first.x < innerWidth * 0.42) || Math.hypot(e.clientX - first.x, e.clientY - first.y) < 170);
+      if (e.pointerType !== 'mouse' && others.length === 1 && first.stick && close && e.timeStamp - first.at < 180 && Math.hypot(first.x - first.ox, first.y - first.oy) < 8) { first.stick = false; dropStick(); }
+      const stick = e.pointerType !== 'mouse' && left && (!others.length || (others.length === 1 && !first.stick && (!close || e.timeStamp - first.at >= 180)));
+      this.drags.set(e.pointerId, { x: e.clientX, y: e.clientY, stick, ox: e.clientX, oy: e.clientY, at: e.timeStamp });
+      if (stick) { stickEl.style.left = `${e.clientX}px`; stickEl.style.top = `${e.clientY}px`; stickEl.style.bottom = 'auto'; stickEl.classList.add('on'); }
     });
     canvas.addEventListener('pointermove', e => {
       if (document.pointerLockElement === canvas) {

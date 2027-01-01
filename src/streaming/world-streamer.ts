@@ -1,6 +1,6 @@
 /** Keeps detailed chunks around the player and low-detail stand-ins everywhere else. */
 import * as THREE from 'three';
-import type { Building, ChunkData, Manifest } from '../geo/types.ts';
+import type { ChunkData, Manifest } from '../geo/types.ts';
 import type { MeshArrays } from '../terrain/terrain-mesh.ts';
 import { buildTerrain } from '../terrain/terrain-mesh.ts';
 import { sampleGrid } from '../terrain/heightfield.ts';
@@ -10,8 +10,9 @@ import type { WorldPhysics } from '../physics/world-physics.ts';
 import { PhotoModels } from '../buildings/photo.ts';
 import { weatherproof } from '../environment/surface.ts';
 import { TREES, halos, instances, lampGeometry, lampHeadGeometry, lampHeadMaterial, lampMaterial, leaves, treeMaterial } from '../environment/vegetation.ts';
-import { CAR, carRing, parkedCars } from '../environment/cars.ts';
-import { streetThings, thingRing } from '../environment/street-things.ts';
+import { parkedCars } from '../environment/cars.ts';
+import { smallSolids } from '../environment/solids.ts';
+import { streetThings } from '../environment/street-things.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
 export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
@@ -146,8 +147,7 @@ export class WorldStreamer {
     const things = data.things ?? []; if (things.length) group.add(...streetThings(things, ox, oz, y));
     this.chunks.set(c.key, c);
     this.paintSource(c); this.plant(c, this.distance(c.cx, c.cz) < this.options.treesNear);
-    const parked = Array.from({ length: cars.length / 4 }, (_, i): Building => { const x = ox + cars[4 * i] / 10, z = oz + cars[4 * i + 1] / 10, g = y(x, z); return { id: `car~${c.key}~${i}`, src: 'osm', kind: 'other', rings: [carRing(x, z, cars[4 * i + 2])], h: CAR.height, minH: 0, levels: 1, hs: 'est-default', gMin: g, gMean: g }; });
-    for (let i = 0; i < things.length; i += 4) { const x = ox + things[i + 1] / 10, z = oz + things[i + 2] / 10, ring = thingRing(things[i], x, z, things[i + 3]), g = y(x, z); if (ring) parked.push({ id: `thing~${c.key}~${i}`, src: 'osm', kind: 'other', rings: [ring], h: 2.5, minH: 0, levels: 1, hs: 'est-default', gMin: g, gMean: g }); }
+    const parked = smallSolids(data, c.key, ox, oz, y);
     this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings.concat(parked), data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
     this.scene.add(group); this.standIns.get(c.key)!.visible = false;

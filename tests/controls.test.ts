@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Player } from '../src/player/controller.ts';
-import { DEFAULTS, LIMITS, faster, gaitSpeed, readSettings, type Settings } from '../src/player/settings.ts';
+import { DEFAULTS, LIMITS, GAITS, faster, gaitSpeed, readSettings, spread, type Settings } from '../src/player/settings.ts';
 import { remarksText } from '../src/ui/saved.ts';
 import type { Input } from '../src/player/input.ts';
 import type { WorldPhysics } from '../src/physics/world-physics.ts';
 
 /** Flat open ground at height 50, with an optional wall at x >= wall. */
-const flat = (wall = Infinity) => ({ ready: () => true, terrain: () => 50, floor: () => 50, solid: () => false, findFree: (x: number, z: number) => ({ x, z }), viewSpot: () => null,
+const flat = (wall = Infinity) => ({ ready: () => true, terrain: () => 50, floor: () => 50, solid: () => false, readyAround: () => true, indoors: () => false, blocked: () => false, findFree: (x: number, z: number) => ({ x, z }), viewSpot: () => null,
   move: (p: { x: number; z: number }, dx: number, dz: number) => { p.x = Math.min(wall, p.x + dx); p.z += dz; } }) as unknown as WorldPhysics;
 const keys = (o: object = {}) => ({ look: { x: 0, y: 0 }, move: { x: 0, y: 0 }, run: false, up: false, down: false, sticking: false, zoom: 0, ...o }) as unknown as Input;
 const player = (s: Partial<Settings> = {}, wall?: number) => { const p = new Player(flat(wall), 1250, { ...DEFAULTS, ...s }); p.far = () => 50; p.teleport(0, 0, 0); p.update(0, keys()); return p; };
@@ -18,7 +18,7 @@ test('each pace reaches its speed, diagonals are no faster, and the body points 
     const p = run(player({ gait }), keys({ move: { x: 0, y: 1 } }), 2); assert.ok(Math.abs(p.speed - v) < v * 0.02, `${gait} ${p.speed}`); assert.ok(p.pos.z < 0);
   }
   const d = run(player(), keys({ move: { x: Math.SQRT1_2, y: Math.SQRT1_2 } }), 2); assert.ok(Math.abs(d.speed - 5) < 0.1); assert.ok(Math.abs(d.heading + Math.PI / 4) < 0.02, `${d.heading}`);
-  assert.equal(faster('run'), 'sprint'); assert.equal(gaitSpeed({ ...DEFAULTS, sprint: 24 }, 'rapid'), 25);
+  assert.equal(faster('run'), 'sprint'); for (const [k, v] of [['run', 12], ['sprint', 5], ['rapid', 10], ['walk', 4], ['sprint', 25], ['run', 2]] as const) { const s = spread({ ...DEFAULTS, [k]: v }, k), l = GAITS.map(g => gaitSpeed(s, g)); assert.equal(s[k], v); for (let i = 1; i < 4; i++) assert.ok(l[i] > l[i - 1] * 1.19, `${k} ${v}: ${l}`); }
 });
 
 test('the same keys lead to the same place at 30, 60 and 144 frames a second', () => {
@@ -45,7 +45,7 @@ test('from the overview one lands on foot at the chosen place', () => {
 });
 
 test('pointing at a building lands in front of it with the view on it', () => {
-  const ph = flat() as unknown as { solid: (x: number) => boolean; viewSpot: (x: number, z: number) => object }; ph.solid = x => x > 190; ph.viewSpot = (x, z) => ({ x: x - 38, z, yaw: -Math.PI / 2 });
+  const ph = flat() as unknown as { indoors: (x: number) => boolean; viewSpot: (x: number, z: number) => object }; ph.indoors = x => x > 190; ph.viewSpot = (x, z) => ({ x: x - 38, z, yaw: -Math.PI / 2 });
   for (const [x, at] of [[200, 162], [100, 100]]) { const p = new Player(ph as unknown as WorldPhysics, 1250, { ...DEFAULTS }); p.far = () => 50; p.teleport(0, 0, 0); p.update(0, keys()); p.overview(); run(p, keys(), 1.5); p.land(x, 0); run(p, keys(), 2.5); assert.ok(Math.abs(p.pos.x - at) < 0.01, `${p.pos.x}`); }
 });
 

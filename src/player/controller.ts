@@ -24,7 +24,7 @@ export class Player {
   /** Called when the wheel, a pinch or a key changed a setting or the view. */
   onChange: () => void = () => {};
   /** Set after a teleport until the destination chunk exists. */
-  private pending: { snap: boolean; face: boolean | 'house' } | null = null; private trip: Trip | null = null;
+  private pending: { snap: boolean; face: boolean | 'house'; y: number | null; waited: number } | null = null; private trip: Trip | null = null;
   private vy = 0; private bikeV = 0; private steer = 0; private lean = 0; private sinceLook = 9; private camDist = 4.5; private camY = 0; private travelled = 0; private pedalling = false; private lift = 0; private dropping = false; private wide = 0;
   private physics: WorldPhysics; private half: number; settings: Settings;
   constructor(physics: WorldPhysics, half: number, settings: Settings) { this.physics = physics; this.half = half; this.settings = settings; }
@@ -39,16 +39,16 @@ export class Player {
     this.lift = m === 'fly' ? 14 : 0; this.dropping = this.mode === 'fly'; this.trip = null;
     if (m === 'bike') { this.heading = this.yaw; this.pitch = Math.min(this.pitch, 0); } this.mode = m; this.bikeV = this.vy = this.steer = this.lean = 0; this.vel.set(0, 0, 0);
   }
-  /** With face the view turns to the place from a free spot in front of it; 'house' does so only if the place is a building. */
-  teleport(x: number, z: number, yaw = this.yaw, snap = true, face: boolean | 'house' = false) {
+  /** With face the view turns to the place from a free spot in front of it; 'house' does so only if the place is a building. y: height of a bridge or roof to stand on. */
+  teleport(x: number, z: number, yaw = this.yaw, snap = true, face: boolean | 'house' = false, y: number | null = null) {
     const l = this.half - 5; this.pos.x = Math.max(-l, Math.min(l, x)); this.pos.z = Math.max(-l, Math.min(l, z));
-    this.yaw = this.heading = yaw; this.pitch = 0; this.vy = this.bikeV = this.lift = 0; this.trip = null; this.vel.set(0, 0, 0); this.pending = { snap, face };
+    this.yaw = this.heading = yaw; this.pitch = 0; this.vy = this.bikeV = this.lift = 0; this.trip = null; this.vel.set(0, 0, 0); this.pending = { snap, face, y, waited: 0 };
   }
   /** Out of a wall, a pond or any other tight spot: the nearest free place. */
   unstick() { this.teleport(this.pos.x, this.pos.z); }
   /** Rises to a bird's-eye view with the present place in the middle of the picture. */
   overview() {
-    if (this.pending || this.trip) return; this.setMode('fly'); this.lift = 0; const p = this.pos, back = 300, l = this.half - 5, y = Math.max(this.far(p.x, p.z), this.physics.terrain(p.x, p.z) ?? -1e9) + 420;
+    if (this.pending || this.trip) return; const p = this.pos, high = this.flying && p.y > (this.physics.terrain(p.x, p.z) ?? this.far(p.x, p.z)) + 250, back = high ? 0 : 300; this.setMode('fly'); this.lift = 0; const l = this.half - 5, y = Math.max(this.far(p.x, p.z), this.physics.terrain(p.x, p.z) ?? -1e9) + 420;
     const to = new THREE.Vector3(Math.max(-l, Math.min(l, p.x + Math.sin(this.yaw) * back)), Math.max(y, p.y), Math.max(-l, Math.min(l, p.z + Math.cos(this.yaw) * back)));
     this.travel(to, this.yaw, -0.95, 1.1, () => {});
   }
@@ -69,11 +69,12 @@ export class Player {
       if (q.t >= 1) { this.trip = null; q.done(); } return;
     }
     if (this.pending) {
-      if (!ph.ready(p.x, p.z)) return;
-      const house = this.pending.face === 'house' ? ph.solid(p.x, ph.terrain(p.x, p.z)! + 1, p.z) : this.pending.face, v = house && !this.flying ? ph.viewSpot(p.x, p.z, RADIUS) : null;
+      // Houses at the edge belong to the next chunk, so the surroundings must be there too; if one of them fails to load, go on without it.
+      this.pending.waited += dt; if (!ph.ready(p.x, p.z) || (!this.flying && (this.pending.snap || this.pending.face) && this.pending.waited < 6 && !ph.readyAround(p.x, p.z))) return;
+      const { y } = this.pending, up = y === null ? null : ph.floor(p.x, p.z, y + 0.3), kept = up !== null && up > ph.terrain(p.x, p.z)! + 0.5 && Math.abs(up - y!) < 1 && !ph.blocked(p.x, p.z, up, RADIUS), house = this.pending.face === 'house' ? ph.indoors(p.x, p.z) : this.pending.face, v = house && !this.flying ? ph.viewSpot(p.x, p.z, RADIUS) : null;
       if (v) { p.x = v.x; p.z = v.z; this.yaw = this.heading = v.yaw; this.pitch = 0.1; }
-      else if (this.pending.snap) { const f = ph.findFree(p.x, p.z, RADIUS); p.x = f.x; p.z = f.z; }
-      p.y = ph.terrain(p.x, p.z)! + (this.flying ? 40 : 0); this.camY = p.y; this.pending = null; this.dropping = false;
+      else if (this.pending.snap && !kept) { const f = ph.findFree(p.x, p.z, RADIUS); p.x = f.x; p.z = f.z; }
+      p.y = kept ? up! : ph.terrain(p.x, p.z)! + (this.flying ? 40 : 0); this.camY = p.y; this.pending = null; this.dropping = false;
     }
     const ox = p.x, oy = p.y, oz = p.z;
     if (this.mode === 'fly') this.fly(dt, input); else { if (this.mode === 'bike') this.ride(dt, input); else this.walk(dt, input, s); this.fall(dt, input); }
@@ -134,8 +135,10 @@ export class Player {
     const tx = (m.x * cos - m.y * sin * c) * v, ty = m.y * Math.sin(this.pitch) * v + ((input.up ? 1 : 0) - (input.down ? 1 : 0)) * v * 0.6, tz = (-m.x * sin - m.y * cos * c) * v, x0 = u.x, y0 = u.y, z0 = u.z;
     u.x += (tx - u.x) * k; u.y += (ty - u.y) * k; u.z += (tz - u.z) * k; if (!m.x && !m.y && !input.up && !input.down && u.length() < 0.1) u.set(0, 0, 0);
     const rise = this.lift * part(3, dt); this.lift -= rise; if (this.lift < 0.05) this.lift = 0;
-    p.y += ((y0 + u.y) / 2) * dt + rise; this.physics.move(p, ((x0 + u.x) / 2) * dt, ((z0 + u.z) / 2) * dt, 0.6);
-    const g = this.physics.floor(p.x, p.z, p.y); p.y = Math.min(900, Math.max(p.y, (g ?? p.y) + 0.2)); this.vy = 0; this.grounded = false; this.heading = this.yaw; this.lean = 0;
+    // In steps lower than the height from which a roof still carries, so that a dive ends on it and not inside.
+    const dx = ((x0 + u.x) / 2) * dt, dy = ((y0 + u.y) / 2) * dt + rise, dz = ((z0 + u.z) / 2) * dt, n = Math.max(1, Math.ceil(Math.abs(dy) / 0.3));
+    for (let i = 0; i < n; i++) { this.physics.move(p, dx / n, dz / n, 0.6, true); p.y += dy / n; p.y = Math.min(900, Math.max(p.y, (this.physics.floor(p.x, p.z, p.y) ?? p.y) + 0.2)); }
+    this.vy = 0; this.grounded = false; this.heading = this.yaw; this.lean = 0;
   }
   /** Slower or faster by one step; in the air by a third. */
   pace(step: 1 | -1) {
@@ -149,7 +152,7 @@ export class Player {
     if (!third) { cam.position.set(p.x, this.camY + (this.mode === 'bike' ? 1.6 : EYE), p.z); return; }
     const cp = Math.cos(this.pitch), dx = Math.sin(this.yaw) * cp, dy = -Math.sin(this.pitch), dz = Math.cos(this.yaw) * cp, want = this.mode === 'bike' ? Math.max(4.8, s.distance) : s.distance, px = p.x, py = this.camY + s.height, pz = p.z;
     // Pull the camera in front of whatever is behind the player.
-    let d = 0.5; while (d < want && !this.physics.solid(px + dx * (d + 0.35), py + dy * (d + 0.35), pz + dz * (d + 0.35))) d += 0.2;
+    let d = 0; while (d < want && !this.physics.solid(px + dx * (d + 0.35), py + dy * (d + 0.35), pz + dz * (d + 0.35))) d += 0.2;
     d = Math.min(d, want); this.camDist = d < this.camDist ? Math.max(d, this.camDist - Math.max(0, this.camDist - d) * (d < want - 0.2 ? 1 : part(10, dt))) : this.camDist + (d - this.camDist) * part(5, dt);
     cam.position.set(px + dx * this.camDist, py + dy * this.camDist, pz + dz * this.camDist); a.visible = s.avatar && this.camDist > 0.9;
   }

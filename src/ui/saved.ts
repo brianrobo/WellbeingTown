@@ -1,7 +1,7 @@
 /** Places the visitor marked and remarks about what differs from the real town. Both stay in this browser only. */
 import { $ } from './hud.ts';
 
-export interface Spot { name: string; x: number; z: number; yaw: number }
+export interface Spot { name: string; x: number; z: number; yaw: number; /** Feet height, for bridges and roofs. */ y?: number }
 export interface Remark { title: string; id: string; text: string; x: number; z: number; lat: number; lon: number; at: string }
 const SPOTS = 'world-spots-1', REMARKS = 'world-remarks-1', MOST = 60;
 const read = <T>(key: string, ok: (v: T) => boolean): T[] => { try { const v = JSON.parse(localStorage.getItem(key) ?? '[]'); return Array.isArray(v) ? v.filter(q => q && ok(q)) : []; } catch { return []; } };
@@ -11,7 +11,7 @@ const write = (key: string, v: unknown) => { try { localStorage.setItem(key, JSO
 export const remarksText = (l: Remark[]) => ['[건물 개선 요청 모음]', ...l.map((r, i) => `${i + 1}. ${r.title}\n   ID: ${r.id || '건물 아님'}\n   위치: ${r.lat.toFixed(6)}, ${r.lon.toFixed(6)} (x ${r.x.toFixed(0)}, z ${r.z.toFixed(0)})\n   실제와 다른 점: ${r.text || '(내용 없음)'}`)].join('\n');
 
 export class Saved {
-  spots = read<Spot>(SPOTS, s => typeof s.name === 'string' && Number.isFinite(s.x) && Number.isFinite(s.z)); remarks = read<Remark>(REMARKS, r => typeof r.title === 'string' && typeof r.text === 'string' && Number.isFinite(r.lat) && Number.isFinite(r.x));
+  spots = read<Spot>(SPOTS, s => typeof s.name === 'string' && [s.x, s.z, s.yaw, s.y ?? 0].every(Number.isFinite)); remarks = read<Remark>(REMARKS, r => [r.title, r.text, r.id].every(v => typeof v === 'string') && [r.x, r.z, r.lat, r.lon].every(Number.isFinite));
   private go: (s: Spot) => void; private say: (t: string) => void;
   constructor(go: (s: Spot) => void, say: (t: string) => void) { this.go = go; this.say = say; $('remarks-copy').onclick = () => void this.copy(); this.show(); }
   addSpot(s: Spot) {
