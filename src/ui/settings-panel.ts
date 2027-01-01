@@ -18,7 +18,7 @@ export function setupSettings(s: Settings, changed: () => void) {
     const l = document.createElement('label'), head = document.createElement('span'), out = document.createElement('output'), r = document.createElement('input');
     head.textContent = `${text} `; head.append(out); r.type = 'range'; r.id = `set-${k}`; r.min = String(LIMITS[k][0]); r.max = String(LIMITS[k][1]); r.step = String(step); l.append(head, r); nodes.push(l);
     const show = () => { r.value = String(s[k]); out.textContent = format(s[k]); }; shown.push(show);
-    r.onchange = () => { base = null; };
+    r.onchange = r.onpointerdown = () => { base = null; };
     r.oninput = () => { if ((GAITS as readonly string[]).includes(k)) { base ??= { ...s }; for (const g of GAITS) s[g] = base[g]; } s[k] = Number(r.value); if ((GAITS as readonly string[]).includes(k)) { spread(s, k as Gait); shown.forEach(f => f()); } else show(); changed(); };
   }
   for (const [k, text] of SWITCHES) {
@@ -29,6 +29,6 @@ export function setupSettings(s: Settings, changed: () => void) {
   $('settings').append(...nodes);
   const gaits = GAITS.map(g => { const b = document.createElement('button'); b.textContent = GAIT_NAME[g]; b.dataset.g = g; b.onclick = () => { s.gait = g as Gait; sync(); changed(); }; return b; }); $('gaits').replaceChildren(...gaits);
   const sync = () => { shown.forEach(f => f()); gaits.forEach(b => b.classList.toggle('active', b.dataset.g === s.gait)); };
-  reset.onclick = () => { const { quality } = s; Object.assign(s, DEFAULTS, { quality }); sync(); changed(); };
+  reset.onclick = () => { base = null; const { quality } = s; Object.assign(s, DEFAULTS, { quality }); sync(); changed(); };
   sync(); return sync;
 }
