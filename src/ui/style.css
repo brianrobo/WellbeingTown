@@ -68,3 +68,5 @@ details { border-top: 1px solid var(--line); padding-top: 6px; } summary { min-h
   #pads { grid-template-columns: repeat(5, 54px); gap: 8px; bottom: calc(34px + env(safe-area-inset-bottom)); } #pads button { width: 54px; height: 54px; font-size: 13px; }
   #toast { top: calc(64px + env(safe-area-inset-top)); max-width: calc(100vw - 300px); } #land { top: calc(50% + 18px); }
 }
+#graphics { position: fixed; inset: auto 50% 84px auto; transform: translateX(50%); z-index: 30; width: min(440px, calc(100vw - 32px)); box-sizing: border-box; padding: 16px; border-radius: 12px; background: #1d2a30f2; color: #fff; font-size: 14px; line-height: 1.5; }
+#graphics p { margin: 8px 0; } #graphics code { display: block; margin: 8px 0 12px; padding: 8px 10px; border-radius: 6px; background: #0005; user-select: all; }

@@ -180,7 +180,9 @@ Copernicus DEM은 건물과 나무 높이가 섞인 표면 모델입니다. 건�
 | UI Engine | `src/ui` |
 | Traffic Engine | 없음 (Phase 4) |
 
-성능 처리: 거리 기반 청크 로딩과 해제, 먼 건물과 지형의 저해상도 대체물, 나무 2단계 LOD(보통·높음에서는 가까운 나무에 잎을 그림), 인스턴싱, 프러스텀 컬링, FPS에 따른 해상도 자동 조절.
+성능 처리: 거리 기반 청크 로딩과 해제, 먼 건물과 지형의 저해상도 대체물, 나무 2단계 LOD(보통·높음에서는 가까운 나무에 잎을 그림), 인스턴싱, 프러스텀 컬링, FPS에 따른 해상도 자동 조절. 해상도를 낮춰도 느리면 그래픽 단계도 한 단계씩 낮춥니다(직접 고른 단계는 그대로 둠).
+
+브라우저의 그래픽 가속이 꺼져 있으면 화면을 CPU가 그립니다. 이때는 켜는 방법을 알려 주고, 그림자·나무·먼 건물을 줄이고 표면 효과를 뺀 '최소' 화면으로 시작합니다(`src/ui/graphics.ts`). 바닥의 눈과 젖은 길은 이 화면에 나타나지 않습니다. 화면이 느려도 걷는 거리는 줄지 않습니다.
 
 ## 다른 지역 만들기
 
@@ -200,6 +202,7 @@ npm run check            # 타입 검사와 npm test. npm run build가 먼저 �
 npm test                 # 좌표 변환, 충돌, 지형, 데이터 무결성
 node scripts/verify/status.ts   # 현황판 docs/STATUS.md 다시 만들기
 npm run verify:browser   # 개발 서버를 켠 상태에서 Chrome으로 조작, 화면, FPS 확인
+npm run verify:speed     # 그래픽 카드를 쓸 때와 쓰지 않을 때의 FPS, 이동 속도 (개발 서버 필요, 다른 작업이 없을 때)
 npm run verify:map       # 3D 건물과 OSM 공식 지도 비교 (verify:browser 다음에 실행)
 node scripts/verify/views.ts --only=g82,plaza    # 정해 둔 시점의 화면 저장. 페이지 오류가 있으면 실패 (개발 서버 필요, 다른 주소는 WORLD_URL)
 node scripts/verify/images.ts sheet a.jpg b.jpg  # 이미지를 한 장에 모아 비교. colour는 평균 색 (sharp 필요)

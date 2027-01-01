@@ -16,6 +16,7 @@
     "data:build": "node scripts/build-world.ts",
     "test": "node --test \"tests/*.test.ts\"",
     "verify:map": "node scripts/verify-map.ts",
+    "verify:speed": "node scripts/verify/speed.ts",
     "verify:browser": "node scripts/verify-browser.ts"
   },
   "dependencies": {

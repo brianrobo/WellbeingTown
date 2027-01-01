@@ -7,7 +7,7 @@ import { WorldStreamer, toGeometry, type StreamOptions } from './streaming/world
 import { buildFar } from './terrain/terrain-mesh.ts';
 import { Environment } from './environment/environment.ts';
 import { Weather, type WeatherKind } from './environment/weather.ts';
-import { surface, weatherproof } from './environment/surface.ts';
+import { plainSurfaces, surface, weatherproof } from './environment/surface.ts';
 import { lampHeadMaterial } from './environment/vegetation.ts';
 import { Input } from './player/input.ts';
 import { WorldMap } from './ui/worldmap.ts';
@@ -15,14 +15,18 @@ import { BuildingInfo } from './ui/building-info.ts';
 import { StreetView } from './ui/streetview.ts';
 import { Player, type Mode } from './player/controller.ts';
 import { GAIT_NAME, GAITS, gaitSpeed, loadSettings, saveSettings } from './player/settings.ts';
+import { graphics, graphicsNotice } from './ui/graphics.ts';
 import { setupSettings } from './ui/settings-panel.ts';
 import { Saved } from './ui/saved.ts';
 import { sampleGrid } from './terrain/heightfield.ts';
 import { Minimap } from './ui/minimap.ts';
 import { $, credit, nearestPlace, roadAt, roadsNear, setupLegend, setupPlaces } from './ui/hud.ts';
 
-type Quality = 'low' | 'medium' | 'high';
-const QUALITY: Record<Quality, StreamOptions & { ratio: number; shadow: number }> = {
+type Quality = 'least' | 'low' | 'medium' | 'high';
+/** pixels: upper limit for the whole picture. */
+const QUALITY: Record<Quality, StreamOptions & { ratio: number; shadow: number; pixels?: number }> = {
+  // For browsers that draw on the processor. Any shorter view would miss chunks that an arrival waits for.
+  least: { view: 185, shown: 30, closeTexture: 1024, nearTexture: 512, farTexture: 256, trees: 0.2, leafy: false, treesNear: 0, ratio: 1, shadow: 0, pixels: 300_000 },
   low: { view: 350, closeTexture: 2048, nearTexture: 1024, farTexture: 256, trees: 0.45, leafy: false, treesNear: 90, ratio: 1.25, shadow: 1024 },
   medium: { view: 550, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 0.8, leafy: true, treesNear: 90, ratio: 1.5, shadow: 2048 },
   high: { view: 850, closeTexture: 2048, nearTexture: 2048, farTexture: 512, trees: 1, leafy: true, treesNear: 170, ratio: 2, shadow: 4096 },
@@ -45,12 +49,15 @@ async function main() {
   // Hybrid laptops report a fine pointer until the screen is actually touched.
   addEventListener('pointerdown', e => { if (e.pointerType === 'touch') setTouch(); });
 
-  const canvas = $<HTMLCanvasElement>('view');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const canvas = $<HTMLCanvasElement>('view'), drawn = graphics(), slowly = drawn === 'processor';
+  if (drawn !== 'card') graphicsNotice(drawn); if (drawn === 'none') return; plainSurfaces.on = slowly;
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !slowly, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
+  // Sharp textures at a low angle come free with a graphics card only.
+  if (slowly) renderer.capabilities.getMaxAnisotropy = () => 1;
   renderer.shadowMap.enabled = true;
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(70, 1, 0.25, 16000);
-  const env = new Environment(scene, { ...world.center, utcOffset: world.utcOffset }), facades = new FacadeMaterials(touch ? 1024 : 2048), weather = new Weather(scene, touch ? 2200 : 7000);
+  const env = new Environment(scene, { ...world.center, utcOffset: world.utcOffset }), facades = new FacadeMaterials(slowly ? 512 : touch ? 1024 : 2048), weather = new Weather(scene, slowly ? 600 : touch ? 2200 : 7000);
   // No land cover is loaded out here: steep ground is assumed wooded, flat ground open.
   const farArrays = buildFar(world.far.heights, world.far.half, world.far.cell, world.halfExtent), wood = new THREE.Color(0x46592f), plain = new THREE.Color(0x7f8b56), c = new THREE.Color();
   farArrays.color = new Float32Array(farArrays.position.length);
@@ -59,14 +66,15 @@ async function main() {
   scene.add(far);
 
   const settings = loadSettings();
-  let quality: Quality = [params.get('quality'), settings.quality].find((q): q is Quality => !!q && Object.hasOwn(QUALITY, q)) ?? (touch ? 'low' : 'high');
+  let quality: Quality = slowly ? 'least' : [params.get('quality'), settings.quality].find((q): q is Quality => !!q && Object.hasOwn(QUALITY, q)) ?? (touch ? 'low' : 'high');
+  let chosen = !slowly && (Object.hasOwn(QUALITY, params.get('quality') ?? '') || Object.hasOwn(QUALITY, settings.quality));
   const physics = new WorldPhysics(world.halfExtent, world.chunkSize, world.terrainCell);
   const streamer = new WorldStreamer(scene, world, url, physics, facades, QUALITY[quality]);
   const player = new Player(physics, world.halfExtent, settings), input = new Input(canvas, $('stick'), settings), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map')), street = new StreetView(proj);
 
   // ---- view size and adaptive resolution
   let scale = 1;
-  const resize = () => { renderer.setPixelRatio(Math.min(devicePixelRatio, QUALITY[quality].ratio) * scale); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+  const resize = () => { const q = QUALITY[quality]; renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio, Math.sqrt((q.pixels ?? Infinity) / (innerWidth * innerHeight))) * scale); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
   const shadows = () => env.setShadowSize(settings.shadow ? QUALITY[quality].shadow : 0);
   const setQuality = (q: Quality) => { quality = q; scale = 1; $<HTMLSelectElement>('quality').value = q; streamer.setOptions(QUALITY[q]); shadows(); resize(); };
   addEventListener('resize', resize); setQuality(quality);
@@ -145,7 +153,7 @@ async function main() {
     if (c === 'KeyO') overview(); if (c === 'Enter') land(); if (c === 'KeyK') keepSpot(); if (c === 'KeyT') unstick(); if (c === 'Home') home(); if (c === 'KeyP') snapshot();
     if (c === 'KeyI') { if ($('info').hidden) showInfo(); else info.close(); } if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
   };
-  $<HTMLSelectElement>('quality').onchange = e => { setQuality((e.target as HTMLSelectElement).value as Quality); settings.quality = quality; saveSettings(settings); };
+  $<HTMLSelectElement>('quality').onchange = e => { setQuality((e.target as HTMLSelectElement).value as Quality); chosen = true; settings.quality = quality; saveSettings(settings); };
   $('source').onclick = () => { const on = !streamer.sourceView; streamer.setSourceView(on); $('source').classList.toggle('active', on); $('legend').hidden = !on; };
   // iPhone Safari has no page fullscreen; adding the page to the home screen does the same.
   if (!document.documentElement.requestFullscreen && !('webkitRequestFullscreen' in document.documentElement)) $('full').hidden = true;
@@ -160,18 +168,22 @@ async function main() {
   // ---- loop
   const look = new THREE.Vector3(); let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, slow = 0, manual = false;
   const frame = (now: number) => {
-    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    // However slow the picture, the player covers the real distance: long frames are walked in short steps.
+    const dt = Math.min(0.5, (now - last) / 1000), steps = Math.max(1, Math.ceil(dt / 0.05)); last = now;
     // Behind the street view nothing is drawn, which saves battery on phones.
     if (street.open) { since = now; frames = 0; return; } frames++;
-    if (!manual) { player.update(dt, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
+    if (!manual) { for (let i = 0; i < steps; i++) player.update(dt / steps, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
     weather.update(dt, env.night, canvas.height); env.setAir(weather.now.cloud, weather.now.fog); applyNight();
     streamer.update(player.pos.x, player.pos.z, manual ? 0 : player.vel.x, manual ? 0 : player.vel.z); env.update(player.pos, camera); renderer.render(scene, camera);
     if (now - since >= 1000) {
       fps = (frames * 1000) / (now - since); frames = 0; since = now;
       // Drop resolution before the frame rate; recover only when there is clear headroom.
       if (!streamer.loading && document.visibilityState === 'visible') {
-        slow = fps < 38 ? Math.max(1, slow + 1) : fps > 56 ? Math.min(-1, slow - 1) : 0;
+        // Drawing on the processor cannot reach the rate of a screen: there, 20 pictures a second are worth more than sharpness, 30 are not.
+        const [few, plenty] = quality === 'least' ? [18, 28] : [38, 56]; slow = fps < few ? Math.max(1, slow + (fps < few / 2 ? 3 : 1)) : fps > plenty ? Math.min(-1, slow - 1) : 0;
         if (slow >= 3 && scale > 0.55) { scale = Math.max(0.55, scale - 0.15); slow = 0; resize(); }
+        // Still too slow with the coarsest picture: show less, unless the visitor chose the level.
+        else if (slow >= 3 && !chosen && quality !== 'least') { setQuality(quality === 'high' ? 'medium' : quality === 'medium' ? 'low' : 'least'); slow = 0; say('화면이 느려 그래픽을 한 단계 낮췄습니다'); }
         else if (slow <= -12 && scale < 1) { scale = Math.min(1, scale + 0.1); slow = 0; resize(); }
       }
     }

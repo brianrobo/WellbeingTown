@@ -15,7 +15,7 @@ import { smallSolids } from '../environment/solids.ts';
 import { streetThings } from '../environment/street-things.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
-export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
+export interface StreamOptions { view: number; /** Loaded chunks further away than this stay hidden behind their stand-ins. */ shown?: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
 interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; marks: THREE.Mesh | null; buildings: THREE.Mesh[] }
 type Loaded = Extract<Response, { type: 'loaded' }>;
 
@@ -91,6 +91,7 @@ export class WorldStreamer {
       if (c) {
         // Unloading later than loading stops a chunk on the border from flickering.
         if (d > o.view + 120) { this.unload(c); continue; }
+        const shown = d <= (o.shown ?? Infinity) + (c.group.visible ? 15 : 0); if (shown !== c.group.visible) { c.group.visible = shown; this.standIns.get(key)!.visible = !shown; }
         const best = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
         // Flying past: no sharper ground than what is there, except underfoot.
         const size = fast ? Math.min(best, d < 15 ? Math.max(c.asked, o.nearTexture) : c.asked) : best;

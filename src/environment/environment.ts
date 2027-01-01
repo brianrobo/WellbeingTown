@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { sunPosition } from './sun.ts';
-import { surface } from './surface.ts';
+import { plainSurfaces, surface } from './surface.ts';
 
 const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t);
 const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -18,15 +18,20 @@ export class Environment {
       side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false,
       uniforms: { top: c(), low: c(), glow: c(), lit: c(), shade: c(), sun: { value: this.dir }, cloud: { value: 0 }, haze: { value: 0 }, night: { value: 0 }, t: surface.uTime },
       vertexShader: 'varying vec3 d; void main(){ d=position; vec4 p=projectionMatrix*mat4(mat3(modelViewMatrix))*vec4(position,1.); gl_Position=p.xyww; }',
-      fragmentShader: `uniform vec3 top,low,glow,lit,shade,sun; uniform float cloud,haze,night,t; varying vec3 d;
+      fragmentShader: `${plainSurfaces.on ? '#define PLAIN' : ''}
+        uniform vec3 top,low,glow,lit,shade,sun; uniform float cloud,haze,night,t; varying vec3 d;
         float h(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*37.); }
         float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
         float fbm(vec2 p){ float a=.5,s=0.; for(int i=0;i<5;i++){ s+=a*n(p); p=p*2.03+vec2(17.,9.); a*=.5; } return s; }
         void main(){ vec3 v=normalize(d); float up=max(v.y,0.); vec3 c=mix(low,top,pow(up,.45)); float s=max(dot(v,sun),0.);
           if(night>.05&&up>.02){ vec2 g=v.xz/(v.y+.35)*95.; vec2 q=floor(g); float r=h(q+7.); c+=vec3(.9,.95,1.)*step(.985,r)*smoothstep(.34,.0,length(fract(g)-.5))*night*smoothstep(.02,.3,up)*(1.-cloud)*.9; }
           c+=glow*(pow(s,8.)*.35*(1.-up)+pow(s,900.)*4.)*(1.-cloud*.9);
+          #ifdef PLAIN
+          c=mix(c,lit,cloud*.7);
+          #else
           vec2 uv=v.xz/(v.y+.18)*1.15+vec2(t*.006,t*.002); float f=fbm(uv+fbm(uv*1.7)*.45), e=mix(.66,.18,cloud), m=smoothstep(e,e+.28,f)*smoothstep(.0,.16,up);
           float th=smoothstep(e,e+.5,fbm(uv+sun.xz*.12)); c=mix(c,mix(lit,shade,th*.75+cloud*.2)+glow*pow(s,6.)*.25*(1.-cloud),m*.92);
+          #endif
           c=mix(c,low,haze*(1.-.55*up)); gl_FragColor=vec4(c,1.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
