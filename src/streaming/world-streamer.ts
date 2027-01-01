@@ -82,6 +82,9 @@ export class WorldStreamer {
     const { halfExtent: H, chunkSize: S } = this.world, x0 = cx * S - H, z0 = cz * S - H;
     return Math.hypot(Math.max(x0 - this.x, 0, this.x - x0 - S), Math.max(z0 - this.z, 0, this.z - z0 - S));
   }
+  /** Seen from the air the roads of every loaded chunk matter, if only to choose where to land. */
+  fromAbove = false;
+  private shows(d: number, already: boolean) { return this.fromAbove || d <= (this.options.shown ?? Infinity) + (already ? 15 : 0); }
   /** vx, vz: speed of travel. What lies ahead is fetched first, and details that would be gone again at once are left out. */
   update(x: number, z: number, vx = 0, vz = 0) {
     this.x = x; this.z = z; const fast = Math.hypot(vx, vz) > 18, ax = x + vx * 1.5, az = z + vz * 1.5;
@@ -91,7 +94,7 @@ export class WorldStreamer {
       if (c) {
         // Unloading later than loading stops a chunk on the border from flickering.
         if (d > o.view + 120) { this.unload(c); continue; }
-        const shown = d <= (o.shown ?? Infinity) + (c.group.visible ? 15 : 0); if (shown !== c.group.visible) { c.group.visible = shown; this.standIns.get(key)!.visible = !shown; }
+        const shown = this.shows(d, c.group.visible); if (shown !== c.group.visible) { c.group.visible = shown; this.standIns.get(key)!.visible = !shown; }
         const best = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
         // Flying past: no sharper ground than what is there, except underfoot.
         const size = fast ? Math.min(best, d < 15 ? Math.max(c.asked, o.nearTexture) : c.asked) : best;
@@ -151,7 +154,7 @@ export class WorldStreamer {
     const parked = smallSolids(data, c.key, ox, oz, y);
     this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings.concat(parked), data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
-    this.scene.add(group); this.standIns.get(c.key)!.visible = false;
+    group.visible = this.shows(this.distance(c.cx, c.cz), false); this.scene.add(group); this.standIns.get(c.key)!.visible = !group.visible;
   }
   private origin(c: Chunk): [number, number] { const { chunkSize: S, halfExtent: H } = this.world; return [c.cx * S - H, c.cz * S - H]; }
   private heightIn(c: Chunk) {

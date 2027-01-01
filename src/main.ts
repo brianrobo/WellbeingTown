@@ -15,7 +15,8 @@ import { BuildingInfo } from './ui/building-info.ts';
 import { StreetView } from './ui/streetview.ts';
 import { Player, type Mode } from './player/controller.ts';
 import { GAIT_NAME, GAITS, gaitSpeed, loadSettings, saveSettings } from './player/settings.ts';
-import { graphics, graphicsNotice } from './ui/graphics.ts';
+import { Tuner } from './ui/tuner.ts';
+import { graphics, graphicsNotice, noGraphics } from './ui/graphics.ts';
 import { setupSettings } from './ui/settings-panel.ts';
 import { Saved } from './ui/saved.ts';
 import { sampleGrid } from './terrain/heightfield.ts';
@@ -50,7 +51,7 @@ async function main() {
   addEventListener('pointerdown', e => { if (e.pointerType === 'touch') setTouch(); });
 
   const canvas = $<HTMLCanvasElement>('view'), drawn = graphics(), slowly = drawn === 'processor';
-  if (drawn !== 'card') graphicsNotice(drawn); if (drawn === 'none') return; plainSurfaces.on = slowly;
+  if (drawn === 'none') throw new Error(noGraphics()); if (slowly) graphicsNotice(); plainSurfaces.on = slowly;
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: !slowly, powerPreference: 'high-performance' });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1;
   // Sharp textures at a low angle come free with a graphics card only.
@@ -73,10 +74,10 @@ async function main() {
   const player = new Player(physics, world.halfExtent, settings), input = new Input(canvas, $('stick'), settings), bigMap = new WorldMap(url, world.halfExtent), map = new Minimap($<HTMLCanvasElement>('map')), street = new StreetView(proj);
 
   // ---- view size and adaptive resolution
-  let scale = 1;
-  const resize = () => { const q = QUALITY[quality]; renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio, Math.sqrt((q.pixels ?? Infinity) / (innerWidth * innerHeight))) * scale); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
+  const tuner = new Tuner(!slowly);
+  const resize = () => { const q = QUALITY[quality]; renderer.setPixelRatio(Math.min(devicePixelRatio, q.ratio, Math.sqrt((q.pixels ?? Infinity) / (innerWidth * innerHeight))) * tuner.scale); renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); };
   const shadows = () => env.setShadowSize(settings.shadow ? QUALITY[quality].shadow : 0);
-  const setQuality = (q: Quality) => { quality = q; scale = 1; $<HTMLSelectElement>('quality').value = q; streamer.setOptions(QUALITY[q]); shadows(); resize(); };
+  const setQuality = (q: Quality) => { quality = q; tuner.restart(); $<HTMLSelectElement>('quality').value = q; streamer.setOptions(QUALITY[q]); shadows(); resize(); };
   addEventListener('resize', resize); setQuality(quality);
 
   // ---- UI
@@ -153,7 +154,9 @@ async function main() {
     if (c === 'KeyO') overview(); if (c === 'Enter') land(); if (c === 'KeyK') keepSpot(); if (c === 'KeyT') unstick(); if (c === 'Home') home(); if (c === 'KeyP') snapshot();
     if (c === 'KeyI') { if ($('info').hidden) showInfo(); else info.close(); } if (c === 'KeyF') flip('fly'); if (c === 'KeyB') flip('bike'); if (c === 'KeyV') flipView(); if (c === 'KeyM') toggleMenu();
   };
-  $<HTMLSelectElement>('quality').onchange = e => { setQuality((e.target as HTMLSelectElement).value as Quality); chosen = true; settings.quality = quality; saveSettings(settings); };
+  $<HTMLSelectElement>('quality').onchange = e => { tuner.scale = 1; setQuality((e.target as HTMLSelectElement).value as Quality); chosen = true;
+    // What suits a browser without the graphics card must not stay when the card is switched on.
+    if (!slowly) { settings.quality = quality; saveSettings(settings); } };
   $('source').onclick = () => { const on = !streamer.sourceView; streamer.setSourceView(on); $('source').classList.toggle('active', on); $('legend').hidden = !on; };
   // iPhone Safari has no page fullscreen; adding the page to the home screen does the same.
   if (!document.documentElement.requestFullscreen && !('webkitRequestFullscreen' in document.documentElement)) $('full').hidden = true;
@@ -166,25 +169,23 @@ async function main() {
   player.teleport(world.spawn.x, world.spawn.z, world.spawn.yaw);
 
   // ---- loop
-  const look = new THREE.Vector3(); let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, slow = 0, manual = false;
+  const look = new THREE.Vector3(); let last = performance.now(), hud = 0, frames = 0, since = last, fps = 0, manual = false;
   const frame = (now: number) => {
     // However slow the picture, the player covers the real distance: long frames are walked in short steps.
-    const dt = Math.min(0.5, (now - last) / 1000), steps = Math.max(1, Math.ceil(dt / 0.05)); last = now;
+    const dt = Math.min(0.5, (now - last) / 1000), steps = Math.max(1, Math.ceil(dt / 0.05));
+    // A hidden tab stands still, which says nothing about speed.
+    if (now - last > 1500) { since = now; frames = 0; tuner.restart(); } last = now;
     // Behind the street view nothing is drawn, which saves battery on phones.
     if (street.open) { since = now; frames = 0; return; } frames++;
     if (!manual) { for (let i = 0; i < steps; i++) player.update(dt / steps, input); player.apply(camera, dt); } else player.avatar.root.visible = false;
     weather.update(dt, env.night, canvas.height); env.setAir(weather.now.cloud, weather.now.fog); applyNight();
-    streamer.update(player.pos.x, player.pos.z, manual ? 0 : player.vel.x, manual ? 0 : player.vel.z); env.update(player.pos, camera); renderer.render(scene, camera);
+    streamer.fromAbove = player.flying; streamer.update(player.pos.x, player.pos.z, manual ? 0 : player.vel.x, manual ? 0 : player.vel.z); env.update(player.pos, camera); renderer.render(scene, camera);
     if (now - since >= 1000) {
       fps = (frames * 1000) / (now - since); frames = 0; since = now;
       // Drop resolution before the frame rate; recover only when there is clear headroom.
       if (!streamer.loading && document.visibilityState === 'visible') {
-        // Drawing on the processor cannot reach the rate of a screen: there, 20 pictures a second are worth more than sharpness, 30 are not.
-        const [few, plenty] = quality === 'least' ? [18, 28] : [38, 56]; slow = fps < few ? Math.max(1, slow + (fps < few / 2 ? 3 : 1)) : fps > plenty ? Math.min(-1, slow - 1) : 0;
-        if (slow >= 3 && scale > 0.55) { scale = Math.max(0.55, scale - 0.15); slow = 0; resize(); }
-        // Still too slow with the coarsest picture: show less, unless the visitor chose the level.
-        else if (slow >= 3 && !chosen && quality !== 'least') { setQuality(quality === 'high' ? 'medium' : quality === 'medium' ? 'low' : 'least'); slow = 0; say('화면이 느려 그래픽을 한 단계 낮췄습니다'); }
-        else if (slow <= -12 && scale < 1) { scale = Math.min(1, scale + 0.1); slow = 0; resize(); }
+        const lower = quality === 'high' ? 'medium' : 'low', advice = tuner.second(fps, !chosen && quality !== 'low' && quality !== 'least');
+        if (advice === 'resize') resize(); else if (advice === 'lower') { setQuality(lower); say('화면이 느려 그래픽을 한 단계 낮췄습니다'); }
       }
     }
     if (now - hud > 120) {
