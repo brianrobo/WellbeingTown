@@ -14,7 +14,7 @@ export interface Look {
   type: 'villa' | 'terrace' | 'tower' | 'plain';
   wall: number; stone: number; accent?: number; dark?: number; side?: number; stoneFloors?: number;
   /** End walls of towers. */
-  ends?: 'glazed' | 'stripes' | 'plain'; grid?: boolean; slots?: boolean; pier?: boolean;
+  ends?: 'glazed' | 'stripes' | 'plain'; grid?: boolean; pier?: boolean;
   terraces?: boolean; attics?: boolean;
   /** Block number written top to bottom, and how far below the roof edge numbers start. */
   down?: boolean; drop?: number;

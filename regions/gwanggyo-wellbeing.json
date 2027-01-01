@@ -12,7 +12,7 @@
   "spawn": { "lat": 37.305356, "lon": 127.048117, "headingDeg": 0, "exact": true },
   "complexes": [
     {"match":"^83\\d\\d$","name":"호반가든하임","basis":"photo","type":"villa","wall":"#f9e8bb","stone":"#98958f","accent":"#dccfb8","attics":true},
-    {"match":"^82\\d\\d$","name":"한양수자인","basis":"photo","type":"tower","ends":"glazed","slots":true,"down":true,"drop":9,"wall":"#eef0f0","stone":"#a5a09a","accent":"#4f6680","dark":"#4c4d52","side":"#a9b4bd","stoneFloors":2},
+    {"match":"^82\\d\\d$","name":"한양수자인","basis":"photo","type":"tower","ends":"glazed","down":true,"drop":10.1,"wall":"#eef0f0","stone":"#a5a09a","accent":"#525e70","dark":"#7c7d81","side":"#9fadb8","stoneFloors":2},
     {"match":"^81\\d\\d$","name":"호반베르디움 트라엘","basis":"photo","type":"tower","ends":"stripes","pier":false,"drop":10,"wall":"#efeee6","stone":"#b9b3a8","accent":"#d28a52","dark":"#a8714e","side":"#d9d8cf","stoneFloors":1},
     {"match":"^80\\d\\d$","name":"해모로","basis":"photo","type":"tower","ends":"plain","grid":true,"wall":"#f3f1ea","stone":"#c2bbae","accent":"#e4e0d6","side":"#e6e3da","stoneFloors":2},
     {"match":"^85\\d\\d$","ids":["relation/8381795"],"name":"e편한세상 2차","basis":"guess","type":"tower","wall":"#f0ece2","stone":"#b3a898","accent":"#b59b7c","stoneFloors":2},

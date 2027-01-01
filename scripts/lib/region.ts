@@ -68,3 +68,12 @@ export function loadRegion(id = process.argv[2] ?? 'gwanggyo-wellbeing') {
 }
 
 export const USER_AGENT = 'geo-open-world-poc/0.1';
+/**
+ * A height in the ledger goes to the outlines that are drawn themselves. One map id can have several: hidden
+ * ones, drawn through their parts, take the heights of those parts. Stops when a height would reach nothing,
+ * or would pass over an outline that is visible.
+ */
+export function checkHeight(id: string, outlines: { id: string; hidden: boolean; parts: string[] }[]) {
+  const through = outlines.filter(o => o.parts.length), lost = through.length === outlines.length ? through : through.filter(o => !o.hidden);
+  if (lost.length) throw new Error(`ledger: ${id} is drawn through its parts; give the height of each: ${lost.flatMap(o => o.parts).join(', ')}`);
+}
