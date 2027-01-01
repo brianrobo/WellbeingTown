@@ -9,6 +9,8 @@ import { groundDetail } from './ground-detail.ts';
 export const surface = {
   uSnow: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 }, uTime: { value: 0 }, uWinter: { value: 0 }, uSkyCol: { value: new THREE.Color(0.5, 0.6, 0.7) },
 };
+/** Set before any material is made: plain materials for browsers that draw on the processor, where every pixel is dear. */
+export const plainSurfaces = { on: false };
 export type SurfaceKind = 'ground' | 'land' | 'building' | 'photo' | 'paving' | 'tree' | 'leaf' | 'mark';
 const NOISE = `
 float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*37.); }
@@ -64,6 +66,7 @@ const BODY: Record<SurfaceKind, string> = {
 };
 
 export function weatherproof<T extends THREE.MeshLambertMaterial>(m: T, kind: SurfaceKind, glow?: { value: THREE.Texture | null }): T {
+  if (plainSurfaces.on) return m;
   m.onBeforeCompile = s => {
     Object.assign(s.uniforms, surface); if (kind === 'ground' || kind === 'land') s.uniforms.uDetail = { value: groundDetail() }; if (glow) s.uniforms.uGlow = glow;
     s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>\nvarying vec3 vW; uniform float uTime;${kind === 'paving' ? ' attribute float lamp; varying float vLamp;' : ''}`)

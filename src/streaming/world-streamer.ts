@@ -15,7 +15,7 @@ import { smallSolids } from '../environment/solids.ts';
 import { streetThings } from '../environment/street-things.ts';
 import type { Request, Response } from './chunk.worker.ts';
 
-export interface StreamOptions { view: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
+export interface StreamOptions { view: number; /** Loaded chunks further away than this stay hidden behind their stand-ins. */ shown?: number; closeTexture: number; nearTexture: number; farTexture: number; trees: number; /** Trees nearby have real leaves; costs fill rate, so phones do without. */ leafy: boolean; /** Up to this distance trees are drawn in detail. */ treesNear: number }
 interface Chunk { key: string; cx: number; cz: number; data: ChunkData; heights: Float32Array; group: THREE.Group; ground: THREE.MeshLambertMaterial; size: number; asked: number; trees: THREE.Object3D[]; treesNear: boolean; marks: THREE.Mesh | null; buildings: THREE.Mesh[] }
 type Loaded = Extract<Response, { type: 'loaded' }>;
 
@@ -82,6 +82,9 @@ export class WorldStreamer {
     const { halfExtent: H, chunkSize: S } = this.world, x0 = cx * S - H, z0 = cz * S - H;
     return Math.hypot(Math.max(x0 - this.x, 0, this.x - x0 - S), Math.max(z0 - this.z, 0, this.z - z0 - S));
   }
+  /** Seen from the air the roads of every loaded chunk matter, if only to choose where to land. */
+  fromAbove = false;
+  private shows(d: number, already: boolean) { return this.fromAbove || d <= (this.options.shown ?? Infinity) + (already ? 15 : 0); }
   /** vx, vz: speed of travel. What lies ahead is fetched first, and details that would be gone again at once are left out. */
   update(x: number, z: number, vx = 0, vz = 0) {
     this.x = x; this.z = z; const fast = Math.hypot(vx, vz) > 18, ax = x + vx * 1.5, az = z + vz * 1.5;
@@ -91,6 +94,7 @@ export class WorldStreamer {
       if (c) {
         // Unloading later than loading stops a chunk on the border from flickering.
         if (d > o.view + 120) { this.unload(c); continue; }
+        const shown = this.shows(d, c.group.visible); if (shown !== c.group.visible) { c.group.visible = shown; this.standIns.get(key)!.visible = !shown; }
         const best = d < 15 ? o.closeTexture : d > 200 ? o.farTexture : d < 130 && (d > 40 || c.asked < o.nearTexture) ? o.nearTexture : c.asked;
         // Flying past: no sharper ground than what is there, except underfoot.
         const size = fast ? Math.min(best, d < 15 ? Math.max(c.asked, o.nearTexture) : c.asked) : best;
@@ -150,7 +154,7 @@ export class WorldStreamer {
     const parked = smallSolids(data, c.key, ox, oz, y);
     this.physics.add(c.key, c.cx, c.cz, m.heights, data.buildings.concat(parked), data.decks, data.floors, data.walks);
     group.traverse(o => { o.matrixAutoUpdate = false; });
-    this.scene.add(group); this.standIns.get(c.key)!.visible = false;
+    group.visible = this.shows(this.distance(c.cx, c.cz), false); this.scene.add(group); this.standIns.get(c.key)!.visible = !group.visible;
   }
   private origin(c: Chunk): [number, number] { const { chunkSize: S, halfExtent: H } = this.world; return [c.cx * S - H, c.cz * S - H]; }
   private heightIn(c: Chunk) {

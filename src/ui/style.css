@@ -68,3 +68,7 @@ details { border-top: 1px solid var(--line); padding-top: 6px; } summary { min-h
   #pads { grid-template-columns: repeat(5, 54px); gap: 8px; bottom: calc(34px + env(safe-area-inset-bottom)); } #pads button { width: 54px; height: 54px; font-size: 13px; }
   #toast { top: calc(64px + env(safe-area-inset-top)); max-width: calc(100vw - 300px); } #land { top: calc(50% + 18px); }
 }
+/* Beside the character and below the map and the street view; on touch screens above the stick and the buttons. */
+#graphics { position: fixed; left: 12px; bottom: 84px; z-index: 4; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 14px; border-radius: 12px; background: #1d2a30f2; color: #fff; font-size: 13px; line-height: 1.5; }
+#graphics p { margin: 6px 0; } #graphics code { display: block; margin: 6px 0 10px; padding: 7px 10px; border-radius: 6px; background: #0005; user-select: all; }
+.touch #graphics { bottom: auto; top: calc(66px + env(safe-area-inset-top)); z-index: 1; }
