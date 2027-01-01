@@ -41,8 +41,8 @@ export class WorldPhysics {
     const [i, j] = this.key(x, z);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const p = this.patches.get(`${i + a}_${j + b}`); if (p) yield p; }
   }
-  /** Highest surface that feet at height y can stand on (terrain, deck or roof). */
-  floor(x: number, z: number, y: number): number | null {
+  /** Highest surface that feet at height y can stand on (terrain, deck or roof). step: how far below a bridge deck the feet may be and still get onto it. */
+  floor(x: number, z: number, y: number, step = 0.9): number | null {
     let g = this.terrain(x, z);
     if (g === null) return null;
     // Pavements lie a kerb above the ground; runs are stored with every chunk they touch.
@@ -53,7 +53,7 @@ export class WorldPhysics {
         const q = closestOnSegment(x, z, d.pts[k], d.pts[k + 2], d.pts[k + 3], d.pts[k + 5]);
         if (q.d > d.w / 2) continue;
         const h = d.pts[k + 1] + (d.pts[k + 4] - d.pts[k + 1]) * q.t + 0.1;
-        if (h > g && y >= h - 0.9) g = h;
+        if (h > g && y >= h - step) g = h;
       }
       for (const c of p.colliders) if (c.top > g && y >= c.top - 0.5 && x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && inPolygon(x, z, c.rings)) g = c.top;
     }

@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs';
 import { chromium, type Browser, type Page } from 'playwright-core';
+import { DEFAULTS, KEY, OLD_KEY } from '../src/player/settings.ts';
 
 const URL_ = process.env.WORLD_URL ?? 'http://localhost:5190/', OUT = 'artifacts';
 fs.mkdirSync(OUT, { recursive: true });
@@ -157,7 +158,7 @@ async function controls() {
   const hint = await p.isVisible('#hint'); await p.screenshot({ path: `${OUT}/40-pc-start.png` });
   // Speed and the way covered, with real keys on a real street.
   const got: string[] = []; let right = true;
-  for (const [key, v] of [['1', 1.8], ['2', 5], ['3', 10], ['4', 25]] as const) {
+  for (const [key, v] of [['1', DEFAULTS.walk], ['2', DEFAULTS.run], ['3', DEFAULTS.sprint], ['4', DEFAULTS.rapid]] as const) {
     await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); await p.keyboard.press(key); await p.keyboard.down('w'); await p.waitForTimeout(900);
     const r = await p.evaluate(() => new Promise<number>(done => { const a = __world.player.pos.clone(), t = performance.now(), f = (n: number) => n - t < 700 ? requestAnimationFrame(f) : done(Math.hypot(__world.player.pos.x - a.x, __world.player.pos.z - a.z) / ((n - t) / 1000)); requestAnimationFrame(f); }));
     await p.keyboard.up('w'); got.push(`${v} → ${r.toFixed(1)}`); right &&= Math.abs(r - v) < v * 0.12 + 0.1;
@@ -167,7 +168,7 @@ async function controls() {
   check('휠: 카메라 거리와 1인칭', d1 > d0 && near === 'first' && (await at()).view === 'third', `${d0.toFixed(1)} → ${d1.toFixed(1)} m → ${near}`);
   await p.mouse.click(550, 350); const locked = await p.waitForFunction(() => document.pointerLockElement?.tagName === 'CANVAS', null, { timeout: 2000 }).then(() => true, () => false); await p.waitForTimeout(250);
   const y0 = await at(); await p.mouse.move(650, 380, { steps: 5 }); await p.waitForTimeout(150); const y1 = await at(); check('마우스: 클릭하면 시점 조작, 안내는 사라짐', hint && locked && y0.yaw - y1.yaw > 0.1 && y1.pitch < y0.pitch && !(await p.isVisible('#hint')), `${((y0.yaw - y1.yaw) * 57.3).toFixed(0)}도`);
-  await p.keyboard.press('Space'); await p.waitForTimeout(150); const hop = (await at()).y - y1.y; check('Space: 점프', hop > 0.3, `${hop.toFixed(2)} m`);
+  await p.keyboard.press('Space'); let hop = 0; for (let i = 0; i < 40; i++) { hop = Math.max(hop, (await at()).y - y1.y); await p.waitForTimeout(20); } await p.waitForTimeout(400); check('Space: 약 2 m 점프', hop > 2 && hop < 2.5 && (await p.evaluate(() => __world.player.grounded)), `${hop.toFixed(2)} m`);
   await p.keyboard.press('k'); await p.waitForTimeout(100);
   // Up, look round, and down again on foot.
   await p.keyboard.press('o'); await settle(p); await p.waitForTimeout(500); const up = await at(); await p.screenshot({ path: `${OUT}/41-overview.png` }); const offered = await p.textContent('#land'); await p.keyboard.down('d'); await p.waitForTimeout(1500); await p.keyboard.up('d'); await p.waitForTimeout(500);
@@ -182,16 +183,18 @@ async function controls() {
   check('메뉴를 쓴 뒤에도 Enter와 Home이 게임 키, Tab으로 고른 막대는 화살표로 조절', entered && homed && stepped, `${entered} ${homed} ${stepped}`);
   // A drag that ends where it began leaves nothing behind that a later drag would bring back.
   await p.click('#menu-btn'); const drag = async (id: string, to: number[]) => { await p.locator(id).scrollIntoViewIfNeeded(); const b = (await p.locator(id).boundingBox())!, v = await p.$eval(id, e => { const r = e as HTMLInputElement; return (Number(r.value) - Number(r.min)) / (Number(r.max) - Number(r.min)); }), x = (q: number) => b.x + 8 + (b.width - 16) * q; await p.mouse.move(x(v), b.y + b.height / 2); await p.mouse.down(); for (const t of to) await p.mouse.move(x(t < 0 ? v : t), b.y + b.height / 2, { steps: 4 }); await p.mouse.up(); };
-  const paces = () => p.evaluate(() => ['walk', 'run', 'sprint', 'rapid'].map(k => __world.settings[k])); await p.fill('#set-run', '7'); const was = await paces(); await drag('#set-rapid', [0.02, -1]); const same = await paces(); await p.getByText('조작 설정 처음으로').click(); await drag('#set-walk', [0.4]); const fresh = await paces(); await p.click('#menu-btn');
-  check('속도 막대: 끌었다 되돌리면 그대로, 처음으로 되돌린 값이 유지됨', was.every((v, i) => Math.abs(v - same[i]) < 1.1) && was[1] === same[1] && fresh[1] === 5, `${was} / ${same} / ${fresh}`);
+  const paces = () => p.evaluate(() => ['walk', 'run', 'sprint', 'rapid'].map(k => __world.settings[k])); await p.fill('#set-run', '9'); const was = await paces(); await drag('#set-rapid', [0.02, -1]); const same = await paces(); await p.getByText('조작 설정 처음으로').click(); await drag('#set-walk', [0.4]); const fresh = await paces(); await p.click('#menu-btn');
+  check('속도 막대: 끌었다 되돌리면 그대로, 처음으로 되돌린 값이 유지됨', was.every((v, i) => Math.abs(v - same[i]) < 1.1) && was[1] === same[1] && fresh[1] === DEFAULTS.run, `${was} / ${same} / ${fresh}`);
   // Settings and saved places outlive the page.
-  await p.evaluate(() => document.exitPointerLock()); await p.click('#menu-btn'); await p.evaluate(() => document.querySelectorAll('#menu details').forEach(d => ((d as HTMLDetailsElement).open = true))); await p.fill('#set-run', '7'); await p.uncheck('#set-avatar'); await p.screenshot({ path: `${OUT}/43-settings.png` }); await p.click('#menu-btn');
+  await p.evaluate(() => document.exitPointerLock()); await p.click('#menu-btn'); await p.evaluate(() => document.querySelectorAll('#menu details').forEach(d => ((d as HTMLDetailsElement).open = true))); await p.fill('#set-run', '9'); await p.uncheck('#set-avatar'); await p.screenshot({ path: `${OUT}/43-settings.png` }); await p.click('#menu-btn');
   await p.keyboard.press('i'); await p.fill('#info-text', '벽이 더 밝음 w1234'); await p.click('#info-save'); const still = await at();
   await p.reload(); await ready(p); const kept = await p.evaluate(() => ({ run: __world.settings.run, avatar: __world.settings.avatar, gait: __world.settings.gait, spots: __world.saved.spots.length, remark: __world.saved.remarks[0]?.text }));
-  check('설정, 저장한 위치, 개선 메모가 새로 열어도 남음', kept.run === 7 && !kept.avatar && kept.gait === 'run' && kept.spots === 1 && kept.remark === '벽이 더 밝음 w1234' && Math.abs(still.speed) < 1, JSON.stringify(kept));
+  check('설정, 저장한 위치, 개선 메모가 새로 열어도 남음', kept.run === 9 && !kept.avatar && kept.gait === 'run' && kept.spots === 1 && kept.remark === '벽이 더 밝음 w1234' && Math.abs(still.speed) < 1, JSON.stringify(kept));
   // Damaged entries are left out instead of breaking the page.
-  await p.evaluate(() => { localStorage.setItem('world-settings-1', '{"quality":"constructor","run":"x"}'); localStorage.setItem('world-spots-1', '[{"name":"a","x":1,"z":2,"yaw":"abc"},{"name":"b","x":1,"z":2,"yaw":0}]'); localStorage.setItem('world-remarks-1', '[{"title":"a","text":"b","id":"","x":1,"lat":1}]'); });
-  await p.reload(); await ready(p); const mended = await p.evaluate(() => ({ w: __world.renderer.domElement.width, run: __world.settings.run, spots: __world.saved.spots.length, remarks: __world.saved.remarks.length })); check('망가진 저장 값은 무시', mended.w > 300 && mended.run === 5 && mended.spots === 1 && mended.remarks === 0, JSON.stringify(mended));
+  await p.evaluate(key => { localStorage.setItem(key, '{"quality":"constructor","run":"x"}'); localStorage.setItem('world-spots-1', '[{"name":"a","x":1,"z":2,"yaw":"abc"},{"name":"b","x":1,"z":2,"yaw":0}]'); localStorage.setItem('world-remarks-1', '[{"title":"a","text":"b","id":"","x":1,"lat":1}]'); }, KEY);
+  await p.reload(); await ready(p); const mended = await p.evaluate(() => ({ w: __world.renderer.domElement.width, run: __world.settings.run, spots: __world.saved.spots.length, remarks: __world.saved.remarks.length })); check('망가진 저장 값은 무시', mended.w > 300 && mended.run === DEFAULTS.run && mended.spots === 1 && mended.remarks === 0, JSON.stringify(mended));
+  // Visitors of the slower version get the new paces too.
+  await p.evaluate(([now, old]) => { localStorage.removeItem(now); localStorage.setItem(old, '{"walk":1.8,"run":5,"sprint":10,"rapid":25,"mouse":2}'); }, [KEY, OLD_KEY]); await p.reload(); await ready(p); const moved = await p.evaluate(() => [__world.settings.run, __world.settings.mouse]); check('예전 기본 속도가 저장된 브라우저도 새 속도로 시작', moved[0] === DEFAULTS.run && moved[1] === 2, `${moved}`);
 }
 
 /** Anywhere one may ask to go, arrival is on free ground. */
@@ -206,7 +209,7 @@ async function touchControls() {
   const p = await open('', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }), cdp = await p.context().newCDPSession(p), touch = (type: string, pts: [number, number, number][]) => cdp.send('Input.dispatchTouchEvent', { type: type as any, touchPoints: pts.map(([id, x, y]) => ({ id, x, y })) });
   const at = () => p.evaluate(() => ({ x: __world.player.pos.x, z: __world.player.pos.z, yaw: __world.player.yaw, speed: __world.player.speed, fly: __world.player.flying, d: __world.settings.distance, zoom: visualViewport!.scale, scroll: scrollY }));
   const push = async (dy: number) => { await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); await touch('touchStart', [[1, 90, 560]]); await touch('touchMove', [[1, 90, 560 - dy]]); await p.waitForTimeout(1100); const v = (await at()).speed; await touch('touchEnd', []); await p.waitForTimeout(400); return v; };
-  const soft = await push(25), full = await push(80); check('터치: 스틱을 미는 만큼 빨라짐', soft > 0.5 && soft < full * 0.75 && full > 4.5, `${soft.toFixed(1)} / ${full.toFixed(1)} m/s`);
+  const soft = await push(25), full = await push(80); check('터치: 스틱을 미는 만큼 빨라짐', soft > 0.5 && soft < full * 0.75 && full > DEFAULTS.run * 0.9, `${soft.toFixed(1)} / ${full.toFixed(1)} m/s`);
   // Both thumbs at the very same moment: one moves, the other looks.
   await p.evaluate(() => __world.player.teleport(-154.38, 37.47, 3.1276)); await settle(p); let both = true; const seen: string[] = [];
   for (const wait of [0, 80]) { const s0 = await at(); if (wait) { await touch('touchStart', [[1, 90, 560]]); await p.waitForTimeout(wait); } await touch('touchStart', [[1, 90, 560], [2, 310, 330]]); for (let k = 1; k <= 5; k++) await touch('touchMove', [[1, 90, 560 - k * 14], [2, 310 - k * 12, 330]]); await p.waitForTimeout(800); const s1 = await at(); await touch('touchEnd', []); await p.waitForTimeout(400); const far = Math.hypot(s1.x - s0.x, s1.z - s0.z), turn = Math.abs(s1.yaw - s0.yaw); seen.push(`${far.toFixed(1)} m ${(turn * 57.3).toFixed(0)}도`); both &&= far > 1.5 && turn > 0.2 && s1.d === s0.d; }
@@ -221,11 +224,11 @@ async function touchControls() {
 
 async function performance_() {
   {
-    // Fast exploring: frame times at 25 m/s on foot and 100 m/s in the air, answer to the mouse, memory.
+    // Fast exploring: frame times at 30 m/s on foot and 100 m/s in the air, answer to the mouse, memory.
     const p = await open('?quality=high', { viewport: { width: 1600, height: 900 } }); await p.waitForTimeout(800);
     const r = await p.evaluate(async () => {
       const W = __world, pl = W.player, frame = () => new Promise<number>(r => requestAnimationFrame(r)), out: string[] = [], res: number[] = []; let ok = true;
-      for (const [name, fly, v, yaw, x, z] of [['고속 탐색 25 m/s', false, 25, 3.1276, -154, 37], ['고속 탐색 최고 40 m/s', false, 40, 3.1276, -154, 37], ['비행 100 m/s', true, 100, -Math.PI / 2, -900, 0]] as const) {
+      for (const [name, fly, v, yaw, x, z] of [['고속 탐색 30 m/s', false, 30, 3.1276, -154, 37], ['고속 탐색 최고 40 m/s', false, 40, 3.1276, -154, 37], ['비행 100 m/s', true, 100, -Math.PI / 2, -900, 0]] as const) {
         W.setFly(fly); pl.teleport(x, z, yaw); while (pl.waiting) await frame(); W.settings.gait = 'rapid'; W.settings.rapid = Math.min(40, v); W.settings.fly = 100; for (let i = 0; i < 40; i++) await frame();
         dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w' })); const t: number[] = []; let last = await frame(), waits = 0, top = 0; const t0 = last;
         while (last - t0 < 6000) { const n = await frame(); t.push(n - last); last = n; top = Math.max(top, pl.speed); if (!W.physics.ready(pl.pos.x, pl.pos.z)) waits++; } dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w' }));
