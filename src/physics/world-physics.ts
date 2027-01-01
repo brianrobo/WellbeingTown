@@ -68,7 +68,7 @@ export class WorldPhysics {
   /** True if the place lies within the outline of a building; cars and benches do not count. */
   indoors(x: number, z: number) { for (const p of this.near(x, z)) for (const c of p.colliders) if (!c.small && x > c.x0 && x < c.x1 && z > c.z0 && z < c.z1 && inPolygon(x, z, c.rings)) return true; return false; }
   /** True while the body overlaps a car, bench or post, as after running through one. */
-  private amongSmall(b: Body, radius: number) {
+  amongSmall(b: Body, radius: number) {
     for (const p of this.near(b.x, b.z)) for (const c of p.colliders) {
       if (!c.small || b.y >= c.top - 0.5 || b.y + 1.7 < c.bottom || b.x < c.x0 - radius || b.x > c.x1 + radius || b.z < c.z0 - radius || b.z > c.z1 + radius) continue;
       if (inPolygon(b.x, b.z, c.rings)) return true;
@@ -113,9 +113,9 @@ export class WorldPhysics {
     }
     return false;
   }
-  /** Moves in sub-steps shorter than the radius, so speed can never carry a body through a wall. Who stands in a car after running through it may walk out. */
+  /** Moves in sub-steps shorter than the radius, so speed can never carry a body through a wall. Who is wedged between cars with no way to be pushed clear may walk through them. */
   move(b: Body, dx: number, dz: number, radius: number, skipSmall = false) {
-    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.6))), lim = this.half - 3; skipSmall ||= this.amongSmall(b, radius);
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / (radius * 0.6))), lim = this.half - 3; if (!skipSmall && this.amongSmall(b, radius)) skipSmall = !this.resolve({ x: b.x, y: b.y, z: b.z }, radius);
     for (let i = 0; i < n; i++) {
       const ox = b.x, oz = b.z;
       b.x = Math.max(-lim, Math.min(lim, b.x + dx / n)); b.z = Math.max(-lim, Math.min(lim, b.z + dz / n));

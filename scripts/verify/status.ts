@@ -18,7 +18,7 @@ for (const b of outlines) { const k = b.id.split('#')[0], level = levelOf(b), ha
 const KIND = { apartment: '기타 공동주택', house: '주택', commercial: '상가·업무', civic: '공공시설', roof: '', other: '용도 미확인' };
 const groups = new Map<string, number[]>(); for (const { b, level } of near.values()) { const k = b.kind === 'apartment' ? (b.site ?? KIND.apartment).replace(/^광교웰빙타운|아파트$/g, '').replace('e편한세상테라스광교', '테라스 ') : KIND[b.kind]; groups.set(k, [...(groups.get(k) ?? []), level]); }
 const at = (l: number[], n: number) => l.filter(v => v === n).length, all = [...near.values()].map(v => v.level), N = [1, 2, 3, 4, 5];
-const rows = [...groups].sort((a, b) => b[1].length - a[1].length).map(([name, l]) => `| ${name} | ${l.length} | ${N.filter(n => at(l, n)).map(n => `${n}단계 ${at(l, n)}`).join(', ')} |`);
+const rows = [...groups].sort((a, b) => b[1].length - a[1].length).map(([name, l]) => `| ${name} | ${l.length} | ${N.filter(n => at(l, n)).map(n => `${n}단계\u00a0${at(l, n)}`).join(', ')} |`);
 const tasks = readTasks(fs.readFileSync('docs/TASKS.md', 'utf8')), owner = (t: Task) => t.state === 'REVIEW' && t.why.startsWith('사용자'); let listed = 0;
 const list = (ok: (t: Task) => boolean) => { const l = tasks.filter(ok); listed += l.length; return l.map(t => `- **${t.id}** ${t.goal}${t.state === 'BLOCKED' && t.why ? ` — ${t.why}` : ''}`).join('\n') || '- 없음'; };
 const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8')) as Manifest, done = tasks.filter(t => t.state === 'DONE').length;

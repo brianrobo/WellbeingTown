@@ -12,11 +12,14 @@ const STATES = ['BACKLOG', 'READY', 'IN_PROGRESS', 'REVIEW', 'TEST', 'DONE', 'BL
 export function readTasks(text: string): Task[] {
   const out: Task[] = []; let table = false;
   for (const l of text.split(/\r?\n/)) {
-    if (!l.startsWith('|')) { table = false; continue; }
+    // Eight cells and an id are a task, wherever they stand.
+    if (!table && /^\s*\|\s*[A-Z]\d+\w*\s*\|/.test(l) && l.trim().split('|').length === 10) throw new Error(`docs/TASKS.md: 작업 표 밖의 작업 줄: ${l.slice(0, 80)}`);
+    if (!l.startsWith('|')) { table = false; if (/^\s+\|/.test(l)) throw new Error(`docs/TASKS.md: 줄 앞의 빈칸: ${l.slice(0, 80)}`); continue; }
     if (/^\| ID \|.*\| 상태 \|\s*$/.test(l)) { table = true; continue; }
     if (!table || /^\|[-|\s:]+$/.test(l)) continue;
     const c = l.trim().split('|').map(v => v.trim()), m = /^([A-Z_]+)(?::\s*(.+))?$/.exec(c[8] ?? '');
     if (c.length !== 10 || !m || !STATES.includes(m[1])) throw new Error(`docs/TASKS.md: 읽을 수 없는 작업 줄: ${l.slice(0, 80)}`);
+    if (out.some(t => t.id === c[1])) throw new Error(`docs/TASKS.md: 같은 작업 ID가 두 번 있음: ${c[1]}`);
     out.push({ id: c[1], goal: c[2], state: m[1], why: m[2] ?? '' });
   }
   return out;

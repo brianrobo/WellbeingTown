@@ -221,10 +221,10 @@ async function performance_() {
     const p = await open('?quality=high', { viewport: { width: 1600, height: 900 } }); await p.waitForTimeout(800);
     const r = await p.evaluate(async () => {
       const W = __world, pl = W.player, frame = () => new Promise<number>(r => requestAnimationFrame(r)), out: string[] = [], res: number[] = []; let ok = true;
-      for (const [name, fly, v, yaw, x, z] of [['고속 탐색 25 m/s', false, 25, 3.1276, -154, 37], ['비행 100 m/s', true, 100, -Math.PI / 2, -900, 0]] as const) {
-        W.setFly(fly); pl.teleport(x, z, yaw); while (pl.waiting) await frame(); W.settings.gait = 'rapid'; W.settings.fly = 100; for (let i = 0; i < 40; i++) await frame();
+      for (const [name, fly, v, yaw, x, z] of [['고속 탐색 25 m/s', false, 25, 3.1276, -154, 37], ['고속 탐색 최고 40 m/s', false, 40, 3.1276, -154, 37], ['비행 100 m/s', true, 100, -Math.PI / 2, -900, 0]] as const) {
+        W.setFly(fly); pl.teleport(x, z, yaw); while (pl.waiting) await frame(); W.settings.gait = 'rapid'; W.settings.rapid = Math.min(40, v); W.settings.fly = 100; for (let i = 0; i < 40; i++) await frame();
         dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'w' })); const t: number[] = []; let last = await frame(), waits = 0, top = 0; const t0 = last;
-        while (last - t0 < 8000) { const n = await frame(); t.push(n - last); last = n; top = Math.max(top, pl.speed); if (!W.physics.ready(pl.pos.x, pl.pos.z)) waits++; } dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w' }));
+        while (last - t0 < 6000) { const n = await frame(); t.push(n - last); last = n; top = Math.max(top, pl.speed); if (!W.physics.ready(pl.pos.x, pl.pos.z)) waits++; } dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyW', key: 'w' }));
         t.sort((a, b) => a - b); const fps = (1000 * t.length) / t.reduce((a, b) => a + b, 0); ok &&= fps > 50 && waits === 0 && top > v * 0.9; out.push(`${name}: 평균 ${fps.toFixed(1)} FPS, 99% ${t[Math.floor(t.length * 0.99)].toFixed(1)} ms, 최대 ${t.at(-1)!.toFixed(0)} ms, 50ms 초과 ${t.filter(v => v > 50).length}회, 최고 ${top.toFixed(0)} m/s, 미로딩 ${waits}`);
       }
       for (let i = 0; i < 20; i++) { const y = W.camera.rotation.y, t = performance.now(); W.input.look.x += 0.05; while (W.camera.rotation.y === y) await frame(); res.push(performance.now() - t); await frame(); }

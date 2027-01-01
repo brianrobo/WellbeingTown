@@ -7,7 +7,7 @@ import type { Input } from '../src/player/input.ts';
 import type { WorldPhysics } from '../src/physics/world-physics.ts';
 
 /** Flat open ground at height 50, with an optional wall at x >= wall. */
-const flat = (wall = Infinity) => ({ ready: () => true, terrain: () => 50, floor: () => 50, solid: () => false, readyAround: () => true, indoors: () => false, blocked: () => false, findFree: (x: number, z: number) => ({ x, z }), viewSpot: () => null,
+const flat = (wall = Infinity) => ({ ready: () => true, terrain: () => 50, floor: () => 50, solid: () => false, readyAround: () => true, indoors: () => false, blocked: () => false, amongSmall: () => false, findFree: (x: number, z: number) => ({ x, z }), viewSpot: () => null,
   move: (p: { x: number; z: number }, dx: number, dz: number) => { p.x = Math.min(wall, p.x + dx); p.z += dz; } }) as unknown as WorldPhysics;
 const keys = (o: object = {}) => ({ look: { x: 0, y: 0 }, move: { x: 0, y: 0 }, run: false, up: false, down: false, sticking: false, zoom: 0, ...o }) as unknown as Input;
 const player = (s: Partial<Settings> = {}, wall?: number) => { const p = new Player(flat(wall), 1250, { ...DEFAULTS, ...s }); p.far = () => 50; p.teleport(0, 0, 0); p.update(0, keys()); return p; };

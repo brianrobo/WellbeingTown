@@ -12,11 +12,14 @@ const SWITCHES: ['shadow' | 'avatar' | 'follow', string][] = [['shadow', '그림
 /** Returns a function that brings the controls up to date after a key or wheel changed something. */
 export function setupSettings(s: Settings, changed: () => void) {
   const shown: (() => void)[] = [], nodes: HTMLElement[] = [];
+  // While one slider is dragged the others follow from where they stood, so dragging back restores them.
+  let base: Settings | null = null;
   for (const [k, text, step, format] of ROWS) {
     const l = document.createElement('label'), head = document.createElement('span'), out = document.createElement('output'), r = document.createElement('input');
     head.textContent = `${text} `; head.append(out); r.type = 'range'; r.id = `set-${k}`; r.min = String(LIMITS[k][0]); r.max = String(LIMITS[k][1]); r.step = String(step); l.append(head, r); nodes.push(l);
     const show = () => { r.value = String(s[k]); out.textContent = format(s[k]); }; shown.push(show);
-    r.oninput = () => { s[k] = Number(r.value); if ((GAITS as readonly string[]).includes(k)) { spread(s, k as Gait); shown.forEach(f => f()); } else show(); changed(); };
+    r.onchange = () => { base = null; };
+    r.oninput = () => { if ((GAITS as readonly string[]).includes(k)) { base ??= { ...s }; for (const g of GAITS) s[g] = base[g]; } s[k] = Number(r.value); if ((GAITS as readonly string[]).includes(k)) { spread(s, k as Gait); shown.forEach(f => f()); } else show(); changed(); };
   }
   for (const [k, text] of SWITCHES) {
     const l = document.createElement('label'), c = document.createElement('input'); l.className = 'switch'; c.type = 'checkbox'; c.id = `set-${k}`; l.append(c, text); nodes.push(l);

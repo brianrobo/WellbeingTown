@@ -102,7 +102,7 @@ async function main() {
   // ---- settings, kept in the browser
   let shadowOn = settings.shadow, toastUntil = 0;
   const say = (t: string) => { $('toast').textContent = t; $('toast').hidden = false; toastUntil = performance.now() + 2200; };
-  const pace = () => player.flying ? `비행 ${settings.fly.toFixed(0)} m/s` : player.mode === 'bike' ? '자전거' : `${GAIT_NAME[player.gait(input.run)]} ${gaitSpeed(settings, player.gait(input.run)).toFixed(0)} m/s`;
+  const pace = () => player.flying ? `비행 ${settings.fly.toFixed(0)} m/s` : player.mode === 'bike' ? '자전거' : `${GAIT_NAME[player.gait(input.run)]} ${Number(gaitSpeed(settings, player.gait(input.run)).toFixed(1))} m/s`;
   const keep = () => { if (settings.shadow !== shadowOn) { shadowOn = settings.shadow; shadows(); } saveSettings(settings); }, sync = setupSettings(settings, keep);
   const setGait = (g: (typeof GAITS)[number]) => { settings.gait = g; player.onChange(); say(pace()); };
   player.onChange = () => { sync(); keep(); setView(player.view); };
@@ -183,10 +183,10 @@ async function main() {
       // Until the mouse is captured, mouse users are told how to begin.
       const touchy = document.body.classList.contains('touch'), ask = !touchy && document.pointerLockElement !== canvas && menu.hidden && !bigMap.open && $('info').hidden && !manual; $('hint').hidden = !ask;
       if (ask) $('hint').textContent = '화면을 클릭하면 마우스로 둘러봅니다 · WASD 이동 · Shift 빠르게 · 휠 거리 · F 비행 · O 하늘에서 보기 · N 지도';
-      $('b-speed').textContent = pace().replace(/ (\d+ m\/s)$/, '\n$1'); map.range = player.flying ? 320 : 160 + Math.min(120, player.speed * 5);
+      $('b-speed').textContent = pace().replace(/ ([\d.]+ m\/s)$/, '\n$1'); map.range = player.flying ? 320 : 160 + Math.min(120, player.speed * 5);
       map.draw(streamer.chunks.values(), x, z, player.yaw);
       $('road').textContent = player.waiting ? '불러오는 중' : roadAt(streamer.chunks.values(), x, z) ?? '도로명 없음'; $('near').textContent = nearestPlace(world, x, z);
-      $('stats').textContent = `${(player.speed * 3.6).toFixed(0)} km/h${document.body.classList.contains('touch') ? '' : ` · ${pace().replace(/ \d+ m\/s$/, '')}`}\n해발 ${y.toFixed(0)} m\n${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}\n${fps.toFixed(0)} FPS`;
+      $('stats').textContent = `${(player.speed * 3.6).toFixed(0)} km/h${document.body.classList.contains('touch') ? '' : ` · ${pace().replace(/ [\d.]+ m\/s$/, '')}`}\n해발 ${y.toFixed(0)} m\n${ll.lat.toFixed(5)}, ${ll.lon.toFixed(5)}\n${fps.toFixed(0)} FPS`;
     }
   };
   renderer.setAnimationLoop(frame);

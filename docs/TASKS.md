@@ -1,6 +1,6 @@
 # 요구사항과 작업
 
-상태: BACKLOG → READY → IN_PROGRESS → REVIEW → TEST → DONE. 의존성이나 사용자 판단이 필요하면 BLOCKED.
+상태: BACKLOG → READY → IN_PROGRESS → REVIEW → TEST → DONE. 의존성이나 사용자 판단이 필요하면 BLOCKED. Agent 검토를 마치고 사용자 확인만 남으면 `REVIEW: 사용자 확인 대기`로 적는다(현황판이 이 문구로 구분한다).
 우선순위: P0(먼저) ~ P3. 담당 "메인"은 메인 세션이며, 모든 작업은 만든 쪽이 아닌 Agent가 검토한다.
 
 ## 요구사항

@@ -27,11 +27,11 @@ export class Input {
   constructor(canvas: HTMLCanvasElement, stickEl: HTMLElement, settings: Settings) {
     const typing = (e: Event) => (e.target instanceof HTMLInputElement && e.target.type !== 'range' && e.target.type !== 'checkbox') || e.target instanceof HTMLTextAreaElement;
     // A control used with the mouse or a finger gives the keys back to the game; one reached with Tab keeps its own.
-    let pointer = false; const own = 'button,select,input[type=range],input[type=checkbox]';
+    let pointer = false; const own = 'button,select,summary,input[type=range],input[type=checkbox]';
     const release = () => { const a = document.activeElement; if (pointer && a instanceof HTMLElement && a.matches(own)) a.blur(); };
-    addEventListener('pointerdown', () => { pointer = true; }, true); addEventListener('keydown', () => { pointer = false; }, true);
-    addEventListener('click', e => { if (!(e.target instanceof HTMLSelectElement)) release(); }); addEventListener('change', () => { if (document.activeElement instanceof HTMLSelectElement) (document.activeElement as HTMLElement).blur(); });
-    const keeps = (e: KeyboardEvent) => { const t = e.target; return t instanceof HTMLSelectElement || (t instanceof HTMLButtonElement && /^(Enter|NumpadEnter|Space)$/.test(e.code)) || (t instanceof HTMLInputElement && (t.type === 'range' ? /^(Arrow|Home|End|Page)/.test(e.code) : e.code === 'Space')); };
+    addEventListener('pointerdown', () => { pointer = true; }, true); addEventListener('keydown', e => { if (!e.repeat) pointer = false; }, true);
+    addEventListener('click', e => { if (!(e.target instanceof HTMLSelectElement)) release(); }); addEventListener('change', release);
+    const keeps = (e: KeyboardEvent) => { const t = e.target; if (t instanceof HTMLSelectElement) { if (/^(Arrow|Home|End|Page|Enter|NumpadEnter|Space|Tab|Escape)/.test(e.code)) return true; t.blur(); e.preventDefault(); return false; } return (t instanceof HTMLElement && t.matches('button,summary') && /^(Enter|NumpadEnter|Space)$/.test(e.code)) || (t instanceof HTMLInputElement && (t.type === 'range' ? /^(Arrow|Home|End|Page)/.test(e.code) : e.code === 'Space')); };
     addEventListener('keydown', e => {
       // Browser shortcuts such as Ctrl+C are not game keys.
       if (typing(e) || e.ctrlKey || e.metaKey || e.altKey || keeps(e)) return;

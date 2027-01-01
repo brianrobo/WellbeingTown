@@ -25,7 +25,7 @@ export class Player {
   onChange: () => void = () => {};
   /** Set after a teleport until the destination chunk exists. */
   private pending: { snap: boolean; face: boolean | 'house'; y: number | null; waited: number } | null = null; private trip: Trip | null = null;
-  private vy = 0; private bikeV = 0; private steer = 0; private lean = 0; private sinceLook = 9; private camDist = 4.5; private camY = 0; private travelled = 0; private pedalling = false; private lift = 0; private dropping = false; private wide = 0;
+  private vy = 0; private bikeV = 0; private steer = 0; private lean = 0; private sinceLook = 9; private camDist = 4.5; private camY = 0; private travelled = 0; private pedalling = false; private lift = 0; private dropping = false; /** Ran into a car at speed and has not left it yet. */ private through = false; private wide = 0;
   private physics: WorldPhysics; private half: number; settings: Settings;
   constructor(physics: WorldPhysics, half: number, settings: Settings) { this.physics = physics; this.half = half; this.settings = settings; }
   get flying() { return this.mode === 'fly'; }
@@ -42,7 +42,7 @@ export class Player {
   /** With face the view turns to the place from a free spot in front of it; 'house' does so only if the place is a building. y: height of a bridge or roof to stand on. */
   teleport(x: number, z: number, yaw = this.yaw, snap = true, face: boolean | 'house' = false, y: number | null = null) {
     const l = this.half - 5; this.pos.x = Math.max(-l, Math.min(l, x)); this.pos.z = Math.max(-l, Math.min(l, z));
-    this.yaw = this.heading = yaw; this.pitch = 0; this.vy = this.bikeV = this.lift = 0; this.trip = null; this.vel.set(0, 0, 0); this.pending = { snap, face, y, waited: 0 };
+    this.yaw = this.heading = yaw; this.pitch = 0; this.vy = this.bikeV = this.lift = 0; this.trip = null; this.through = false; this.vel.set(0, 0, 0); this.pending = { snap, face, y, waited: 0 };
   }
   /** Out of a wall, a pond or any other tight spot: the nearest free place. */
   unstick() { this.teleport(this.pos.x, this.pos.z); }
@@ -70,7 +70,7 @@ export class Player {
     }
     if (this.pending) {
       // Houses at the edge belong to the next chunk, so the surroundings must be there too; if one of them fails to load, go on without it.
-      this.pending.waited += dt; if (!ph.ready(p.x, p.z) || (!this.flying && (this.pending.snap || this.pending.face) && this.pending.waited < 6 && !ph.readyAround(p.x, p.z))) return;
+      this.pending.waited += dt; if (!ph.ready(p.x, p.z) || ((this.pending.snap || this.pending.face) && this.pending.waited < 6 && !ph.readyAround(p.x, p.z))) return;
       const { y } = this.pending, up = y === null ? null : ph.floor(p.x, p.z, y + 0.3), kept = up !== null && up > ph.terrain(p.x, p.z)! + 0.5 && Math.abs(up - y!) < 1 && !ph.blocked(p.x, p.z, up, RADIUS), house = this.pending.face === 'house' ? ph.indoors(p.x, p.z) : this.pending.face, v = house && !this.flying ? ph.viewSpot(p.x, p.z, RADIUS) : null;
       if (v) { p.x = v.x; p.z = v.z; this.yaw = this.heading = v.yaw; this.pitch = 0.1; }
       else if (this.pending.snap && !kept) { const f = ph.findFree(p.x, p.z, RADIUS); p.x = f.x; p.z = f.z; }
@@ -98,7 +98,7 @@ export class Player {
     u.x += (tx - u.x) * k; u.z += (tz - u.z) * k; if (!push && Math.hypot(u.x, u.z) < 0.05) u.x = u.z = 0;
     const dx = ((x0 + u.x) / 2) * dt, dz = ((z0 + u.z) / 2) * dt, ox = p.x, oz = p.z, now = Math.hypot(u.x, u.z);
     // At speed, parked cars, benches and posts do not stop the explorer; walls always do.
-    this.physics.move(p, dx, dz, RADIUS, now > 8);
+    this.through = now > 8 || (this.through && this.physics.amongSmall(p, RADIUS)); this.physics.move(p, dx, dz, RADIUS, this.through);
     if (dt > 0) { const real = Math.hypot(p.x - ox, p.z - oz) / dt, want = Math.hypot(dx, dz) / dt; if (want > 0.5 && real < want * 0.8) { const q = (p.x - ox) / dt, r = (p.z - oz) / dt; u.x = q; u.z = r; } }
     if (this.view === 'first') this.heading = this.yaw; else if (push > 0 && now > 0.2) this.heading += wrap(Math.atan2(-u.x, -u.z) - this.heading) * part(12, dt);
     // One thumb is enough: pushing the stick sideways also brings the view round.
@@ -119,7 +119,7 @@ export class Player {
     const rate = (v * Math.tan(this.steer)) / 1.05; this.heading += rate * dt; this.lean += (Math.atan((v * rate) / G) - this.lean) * Math.min(1, dt * 6);
     // The camera swings back behind the bicycle once the player stops looking around.
     this.yaw += rate * dt; if (this.sinceLook > 1.2 && Math.abs(v) > 0.5) { this.yaw += wrap(this.heading - this.yaw) * Math.min(1, dt * 2.2); this.pitch += (-0.08 - this.pitch) * Math.min(1, dt); }
-    const ox = p.x, oz = p.z; ph.move(p, -Math.sin(this.heading) * v * dt, -Math.cos(this.heading) * v * dt, BIKE_RADIUS);
+    const ox = p.x, oz = p.z; this.through &&= ph.amongSmall(p, RADIUS); ph.move(p, -Math.sin(this.heading) * v * dt, -Math.cos(this.heading) * v * dt, BIKE_RADIUS, this.through);
     if (dt > 0) { const real = Math.hypot(p.x - ox, p.z - oz) / dt; if (real < Math.abs(v) * 0.85) v = Math.sign(v) * real * 0.6; }
     this.bikeV = v; this.vel.set((p.x - ox) / (dt || 1), 0, (p.z - oz) / (dt || 1));
   }

@@ -33,6 +33,14 @@ test('who runs into parked cars and stops there can always walk out again', () =
   assert.ok(inside > 30, `${inside}`); assert.deepEqual(stuck, []);
 });
 
+test('getting on the bicycle beside a car does not open a way through it, nor does hopping off its roof', () => {
+  let n = 0; for (const { k, c } of all) for (const b of smallSolids(c, k, c.cx * S - H, c.cz * S - H, () => 0).filter(q => q.id.startsWith('car')).slice(0, 6)) { const r = b.rings[0], m = centroid(r);
+    for (let i = 0; i < 8; i += 2) { const ex = (r[i] + r[(i + 2) % 8]) / 2 - m.x, ez = (r[i + 1] + r[(i + 3) % 8]) / 2 - m.z, l = Math.hypot(ex, ez), yaw = Math.atan2(ex, ez), at = l + 0.352; const p = start(m.x + (ex / l) * at, m.z + (ez / l) * at, yaw); if (Math.hypot(p.pos.x - m.x, p.pos.z - m.z) > at + 0.02 || town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.45) && !town.resolve(p.pos.clone(), 0.45)) continue;
+      p.setMode('bike'); for (let t = 0; t < 120; t++) { p.update(1 / 60, ahead); assert.ok(!inPolygon(p.pos.x, p.pos.z, b.rings), `${b.id} bike`); } n++;
+      const q = start(m.x, m.z); q.pos.set(m.x, town.terrain(m.x, m.z)! + 1.6, m.z); q.yaw = yaw + Math.PI; run(q, keys(), 0.2); for (let t = 0; t < 120 && inPolygon(q.pos.x, q.pos.z, b.rings); t++) q.update(1 / 60, ahead); q.yaw = yaw; if (town.resolve(q.pos.clone(), 0.35)) { let low = false; for (let t = 0; t < 120; t++) { q.update(1 / 60, ahead); low ||= q.pos.y < town.terrain(m.x, m.z)! + 0.8 && inPolygon(q.pos.x, q.pos.z, b.rings); } assert.ok(!low, `${b.id} roof`); } } }
+  assert.ok(n > 60, `${n}`);
+});
+
 test('walkers are still stopped by cars', () => {
   let n = 0; for (const { k, c } of all) for (const b of smallSolids(c, k, c.cx * S - H, c.cz * S - H, () => 0).filter(q => q.id.startsWith('car')).slice(0, 2)) { const m = centroid(b.rings[0]), p = start(m.x + 6, m.z, Math.PI / 2); if (town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.35)) continue; for (let i = 0; i < 180; i++) { p.update(1 / 60, ahead); assert.ok(!inPolygon(p.pos.x, p.pos.z, b.rings), b.id); } n++; }
   assert.ok(n > 20, `${n}`);
@@ -50,11 +58,14 @@ test('arrivals are never indoors, even when the neighbouring chunks come late', 
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, bad: string[] = [], byKey = new Map(all.map(q => [q.k, q]));
   // Half of the places lie right beside a chunk border, where the house belongs to the next chunk.
   const places = Array.from({ length: 400 }, (_, i) => { const a = rnd() * 2200 - 1100, b = i % 2 ? rnd() * 2200 - 1100 : Math.round((rnd() * 8 - 4)) * S + rnd() * 40 - 20; return i % 4 < 2 ? [a, b] : [b, a]; }); places.push([264, 164], [-776, 152]);
-  for (const [x, z] of places) {
-    const ph = new WorldPhysics(H, S, 5), ci = Math.floor((x + H) / S), cj = Math.floor((z + H) / S), p = new Player(ph, H, { ...DEFAULTS }); p.teleport(x, z); load(ph, byKey.get(`${ci}_${cj}`)!); p.update(1 / 60, keys());
+  // Towers beside a chunk border, reached in the air: 40 m up is still inside them.
+  for (const b of houses) if (b.h > 45) for (let i = 0; i < b.rings[0].length; i += 2) { const m = centroid(b.rings[0]), x = b.rings[0][i] * 0.9 + m.x * 0.1, z = b.rings[0][i + 1] * 0.9 + m.z * 0.1; if (Math.max(Math.abs(x), Math.abs(z)) < H - 5 && (Math.floor((x + H) / S) !== Math.floor((m.x + H) / S) || Math.floor((z + H) / S) !== Math.floor((m.z + H) / S))) places.push([x, z, 1]); }
+  assert.ok(places.filter(q => q[2]).length > 10);
+  for (const [x, z, air] of places) {
+    const ph = new WorldPhysics(H, S, 5), ci = Math.floor((x + H) / S), cj = Math.floor((z + H) / S), p = new Player(ph, H, { ...DEFAULTS }); if (air) p.setMode('fly'); p.teleport(x, z); load(ph, byKey.get(`${ci}_${cj}`)!); p.update(1 / 60, keys()); const within = () => town.indoors(p.pos.x, p.pos.z) && town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.01), early = !p.waiting && within();
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const q = byKey.get(`${ci + a}_${cj + b}`); if (q && (a || b)) load(ph, q); } p.update(1 / 60, keys());
     // A low house dug into a slope may lie wholly below the grass; standing on that is fine, so the wall has to be in the way too.
-    if (p.waiting || (town.indoors(p.pos.x, p.pos.z) && town.blocked(p.pos.x, p.pos.z, p.pos.y, 0.01))) bad.push(`${x.toFixed(0)},${z.toFixed(0)}`);
+    if (p.waiting || early || within()) bad.push(`${x.toFixed(0)},${z.toFixed(0)}`);
   }
   assert.deepEqual(bad, []);
   // A neighbour that never loads must not keep anyone waiting for ever.
