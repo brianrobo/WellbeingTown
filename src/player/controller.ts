@@ -25,7 +25,7 @@ export class Player {
   onChange: () => void = () => {};
   /** Set after a teleport until the destination chunk exists. */
   private pending: { snap: boolean; face: boolean | 'house'; y: number | null; waited: number } | null = null; private trip: Trip | null = null;
-  private vy = 0; private bikeV = 0; private steer = 0; private lean = 0; private sinceLook = 9; private camDist = 4.5; private camY = 0; private travelled = 0; private pedalling = false; private lift = 0; private dropping = false; /** Ran into a car at speed and has not left it yet. */ private through = false; private wide = 0;
+  private vy = 0; private bikeV = 0; private steer = 0; private lean = 0; private sinceLook = 9; private camDist = 4.5; private camY = 0; private travelled = 0; private pedalling = false; private lift = 0; private dropping = false; /** Seconds for which the bicycle does not steer back into the wall it was just turned from, and the side it was turned to. */ private along = 0; private alongSide = 0; private wide = 0;
   private physics: WorldPhysics; private half: number; settings: Settings;
   constructor(physics: WorldPhysics, half: number, settings: Settings) { this.physics = physics; this.half = half; this.settings = settings; }
   get flying() { return this.mode === 'fly'; }
@@ -42,7 +42,7 @@ export class Player {
   /** With face the view turns to the place from a free spot in front of it; 'house' does so only if the place is a building. y: height of a bridge or roof to stand on. */
   teleport(x: number, z: number, yaw = this.yaw, snap = true, face: boolean | 'house' = false, y: number | null = null) {
     const l = this.half - 5; this.pos.x = Math.max(-l, Math.min(l, x)); this.pos.z = Math.max(-l, Math.min(l, z));
-    this.yaw = this.heading = yaw; this.pitch = 0; this.vy = this.bikeV = this.lift = 0; this.trip = null; this.through = false; this.vel.set(0, 0, 0); this.pending = { snap, face, y, waited: 0 };
+    this.yaw = this.heading = yaw; this.pitch = 0; this.vy = this.bikeV = this.lift = 0; this.trip = null; this.vel.set(0, 0, 0); this.pending = { snap, face, y, waited: 0 };
   }
   /** Out of a wall, a pond or any other tight spot: the nearest free place. */
   unstick() { this.teleport(this.pos.x, this.pos.z); }
@@ -97,8 +97,7 @@ export class Player {
     const k = part(this.grounded ? (push > 0 ? 9 : 14) : 2.5, dt), tx = (m.x * cos - m.y * sin) * v, tz = (-m.x * sin - m.y * cos) * v, x0 = u.x, z0 = u.z, p = this.pos;
     u.x += (tx - u.x) * k; u.z += (tz - u.z) * k; if (!push && Math.hypot(u.x, u.z) < 0.05) u.x = u.z = 0;
     const dx = ((x0 + u.x) / 2) * dt, dz = ((z0 + u.z) / 2) * dt, ox = p.x, oz = p.z, now = Math.hypot(u.x, u.z);
-    // At speed, parked cars, benches and posts do not stop the explorer; walls always do.
-    this.through = now > 8 || (this.through && this.physics.amongSmall(p, RADIUS)); this.physics.move(p, dx, dz, RADIUS, this.through);
+    this.physics.move(p, dx, dz, RADIUS);
     if (dt > 0) { const real = Math.hypot(p.x - ox, p.z - oz) / dt, want = Math.hypot(dx, dz) / dt; if (want > 0.5 && real < want * 0.8) { const q = (p.x - ox) / dt, r = (p.z - oz) / dt; u.x = q; u.z = r; } }
     if (this.view === 'first') this.heading = this.yaw; else if (push > 0 && now > 0.2) this.heading += wrap(Math.atan2(-u.x, -u.z) - this.heading) * part(12, dt);
     // One thumb is enough: pushing the stick sideways also brings the view round.
@@ -108,29 +107,37 @@ export class Player {
   private ride(dt: number, input: Input) {
     const m = input.move, p = this.pos, ph = this.physics, fx = -Math.sin(this.heading), fz = -Math.cos(this.heading);
     const ahead = ph.floor(p.x + fx * 0.8, p.z + fz * 0.8, p.y + 0.6) ?? p.y, behind = ph.floor(p.x - fx * 0.8, p.z - fz * 0.8, p.y + 0.6) ?? p.y;
-    const slope = Math.max(-0.35, Math.min(0.35, (ahead - behind) / 1.6)), /* air drag leaves about 8.5 and 11.5 m/s on the flat */ top = input.run ? 14.5 : 9; let v = this.bikeV;
+    const slope = Math.max(-0.35, Math.min(0.35, (ahead - behind) / 1.6)), top = input.run ? 20 : 12; let v = this.bikeV;
     this.pedalling = m.y > 0.1 && v < top + 0.5;
-    let a = -G * slope * 0.55 - Math.sign(v) * (0.12 + 0.006 * v * v);
-    if (m.y > 0.05 && v < top) a += 2.6 * m.y * (1.15 - Math.max(0, v) / top) + G * Math.max(0, slope) * 0.4;
-    if (m.y < -0.05) a += v > 0.2 ? 6 * m.y : v > -1.2 ? 1.5 * m.y : 0;
-    v += a * dt; if (Math.abs(m.y) < 0.05 && Math.abs(v) < 0.25) v = 0; v = Math.max(-1.3, Math.min(15, v));
-    // Tight turns only at low speed: the limit is a comfortable lean of about 25 degrees.
-    const limit = Math.min(0.75, Math.atan((G * 0.45 * 1.05) / Math.max(1, v * v))); this.steer += (-m.x * limit - this.steer) * Math.min(1, dt * 6);
-    const rate = (v * Math.tan(this.steer)) / 1.05; this.heading += rate * dt; this.lean += (Math.atan((v * rate) / G) - this.lean) * Math.min(1, dt * 6);
+    let a = -G * slope * 0.55 - Math.sign(v) * (0.12 + 0.002 * v * v + (Math.abs(m.y) < 0.05 ? 0.8 : 0));
+    if (m.y > 0.05 && v < top) a += 5 * m.y * (1.15 - Math.max(0, v) / top) + G * Math.max(0, slope) * 0.4;
+    if (m.y < -0.05) a += v > 0.2 ? 10 * m.y : v > -1.2 ? 1.5 * m.y : 0;
+    v += a * dt; if (Math.abs(m.y) < 0.05 && Math.abs(v) < 0.25) v = 0; v = Math.max(-1.3, Math.min(24, v));
+    // Tight turns only at low speed: the limit is a sporty lean of about 42 degrees.
+    const limit = Math.min(0.75, Math.atan((G * 0.9 * 1.05) / Math.max(1, v * v))); this.steer += (-m.x * limit - this.steer) * Math.min(1, dt * 6);
+    // Near a standstill it turns on the spot, so nobody has to back out of a corner.
+    let rate = Math.abs(v) < 1.5 ? -m.x * 1.4 * (v < -0.2 ? -1 : 1) : (v * Math.tan(this.steer)) / 1.05; this.along -= dt; if (this.along > 0 && rate * this.alongSide < 0) rate = 0;
+    this.heading += rate * dt; this.lean += (Math.atan((v * rate) / G) - this.lean) * Math.min(1, dt * 6);
     // The camera swings back behind the bicycle once the player stops looking around.
     this.yaw += rate * dt; if (this.sinceLook > 1.2 && Math.abs(v) > 0.5) { this.yaw += wrap(this.heading - this.yaw) * Math.min(1, dt * 2.2); this.pitch += (-0.08 - this.pitch) * Math.min(1, dt); }
-    const ox = p.x, oz = p.z; this.through &&= ph.amongSmall(p, RADIUS); ph.move(p, -Math.sin(this.heading) * v * dt, -Math.cos(this.heading) * v * dt, BIKE_RADIUS, this.through);
-    if (dt > 0) { const real = Math.hypot(p.x - ox, p.z - oz) / dt; if (real < Math.abs(v) * 0.85) v = Math.sign(v) * real * 0.6; }
+    const ox = p.x, oz = p.z; ph.move(p, -Math.sin(this.heading) * v * dt, -Math.cos(this.heading) * v * dt, BIKE_RADIUS);
+    if (dt > 0) { const real = Math.hypot(p.x - ox, p.z - oz) / dt; if (real < Math.abs(v) * 0.85) { if (v > 0 && m.y > 0.05) { const t = this.wayOn(this.along > 0 ? this.alongSide : -m.x); this.along = 0.3; this.alongSide = Math.sign(t); this.heading += Math.max(-4 * dt, Math.min(4 * dt, t)); this.yaw += Math.max(-4 * dt, Math.min(4 * dt, t)); v = Math.max(real, Math.min(v, 3)); } else v = Math.sign(v) * real; } }
     this.bikeV = v; this.vel.set((p.x - ox) / (dt || 1), 0, (p.z - oz) / (dt || 1));
+  }
+  /** The smallest turn that leads the bicycle along a wall instead of into it, to the side of the handlebar first. */
+  private wayOn(side: number) {
+    const p = this.pos, s = side < 0 ? -1 : 1;
+    for (let a = 0.15; a < 3; a += 0.15) for (const t of [s * a, -s * a]) if (!this.physics.blocked(p.x - Math.sin(this.heading + t) * 0.8, p.z - Math.cos(this.heading + t) * 0.8, p.y, BIKE_RADIUS, true)) return t;
+    return Math.PI;
   }
   private fall(dt: number, input: Input) {
     const p = this.pos, g = this.physics.floor(p.x, p.z, p.y); if (g === null) return;
     if (this.grounded && (input.up || input.hop) && this.mode === 'walk') { this.vy = JUMP; this.grounded = false; }
     // The head meets the underside of a bridge, so nobody jumps through it and ends on top: 1.7 m of body and the thickness of the deck.
     if (this.vy > 0 && this.physics.floor(p.x, p.z, p.y, 2)! > g) this.vy = 0;
-    const v0 = this.vy; this.vy = Math.max(-90, this.vy - (this.dropping ? 45 : this.mode === 'bike' ? G : JUMP_G) * dt); p.y += ((v0 + this.vy) / 2) * dt;
-    // Going downhill stays glued to the slope instead of hopping.
-    if (p.y <= g || (this.grounded && p.y - g < Math.max(this.mode === 'bike' ? 0.8 : 0.45, this.travelled * 0.6))) { p.y = g; this.vy = 0; this.grounded = true; this.dropping = false; } else this.grounded = false;
+    const v0 = this.vy; this.vy = Math.max(-90, this.vy - (this.dropping ? 45 : JUMP_G) * dt); p.y += ((v0 + this.vy) / 2) * dt;
+    // Going downhill stays glued to the slope instead of hopping; off a ledge, roof or bridge one falls and carries on.
+    if (p.y <= g || (this.grounded && p.y - g < Math.max(0.2, this.travelled * 0.6))) { p.y = g; this.vy = 0; this.grounded = true; this.dropping = false; } else this.grounded = false;
   }
   private fly(dt: number, input: Input) {
     const m = input.move, p = this.pos, u = this.vel, v = Math.min(FLY_MAX, this.settings.fly * (input.run ? 2 : 1)), sin = Math.sin(this.yaw), cos = Math.cos(this.yaw), c = Math.cos(this.pitch), k = part(6, dt);
@@ -139,7 +146,7 @@ export class Player {
     const rise = this.lift * part(3, dt); this.lift -= rise; if (this.lift < 0.05) this.lift = 0;
     // In steps lower than the height from which a roof still carries, so that a dive ends on it and not inside.
     const dx = ((x0 + u.x) / 2) * dt, dy = ((y0 + u.y) / 2) * dt + rise, dz = ((z0 + u.z) / 2) * dt, n = Math.max(1, Math.ceil(Math.abs(dy) / 0.3));
-    for (let i = 0; i < n; i++) { this.physics.move(p, dx / n, dz / n, 0.6, true); p.y += dy / n; p.y = Math.min(900, Math.max(p.y, (this.physics.floor(p.x, p.z, p.y) ?? p.y) + 0.2)); }
+    for (let i = 0; i < n; i++) { this.physics.move(p, dx / n, dz / n, 0.6); p.y += dy / n; p.y = Math.min(900, Math.max(p.y, (this.physics.floor(p.x, p.z, p.y) ?? p.y) + 0.2)); }
     this.vy = 0; this.grounded = false; this.heading = this.yaw; this.lean = 0;
   }
   /** Slower or faster by one step; in the air by a third. */
