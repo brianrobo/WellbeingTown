@@ -1,7 +1,7 @@
 /** Raw downloads -> streamable world: public/world/<region>/{manifest.json, chunks/*.json}. */
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadLedger, loadRegion } from './lib/region.ts';
+import { checkHeight, loadLedger, loadRegion } from './lib/region.ts';
 import { lineOf, polygonsOf, type OsmElement } from './lib/osm-geometry.ts';
 import { Mask } from './lib/raster.ts';
 import { parkCars, plantBanks, plantBeds, plantHedges, random } from './lib/planting.ts';
@@ -285,13 +285,15 @@ for (const d of drafts) {
 const ledger = loadLedger(region.id), settled = new Set<Draft>();
 for (const [id, e] of ledger) {
   const own = drafts.filter(d => d.id === id || d.id.startsWith(`${id}#`)); if (!own.length) throw new Error(`ledger: no building ${id} in this world`);
+  // A height belongs to the outlines that are drawn themselves, not to those drawn through their parts.
+  const innerOf = (d: Draft) => d.part ? [] : parts.filter(p => p !== d && within(p, d)), drawn = own.filter(d => !innerOf(d).length);
+  if (e.levels || e.h) checkHeight(id, own.map(d => ({ id: d.id, hidden: !!d.hidden, parts: innerOf(d).map(p => p.id) })));
   for (const d of own) {
-    const inner = d.part ? [] : parts.filter(p => p !== d && within(p, d));
-    if ((e.levels || e.h) && inner.length) throw new Error(`ledger: ${id} is drawn through its parts; give the height of each: ${inner.map(p => p.id).join(', ')}`);
+    const inner = innerOf(d);
     if (e.kind && e.kind !== 'apartment' && !e.look) d.look = undefined;
     if (e.kind) for (const p of inner) { p.kind = e.kind; p.ks = 'ledger'; settled.add(p); }
     if (e.kind) { d.kind = e.kind; d.ks = 'ledger'; settled.add(d); } if (e.use) d.use = e.use; if (e.name) d.name = e.name;
-    if (e.levels || e.h) { d.levels = e.levels ?? Math.max(1, Math.round(e.h! / 3)); d.h = e.h ?? d.levels * 3 + (d.kind === 'apartment' ? 1.5 : 0.5); d.hs = e.hs!; }
+    if ((e.levels || e.h) && drawn.includes(d)) { d.levels = e.levels ?? Math.max(1, Math.round(e.h! / 3)); d.h = e.h ?? d.levels * 3 + (d.kind === 'apartment' ? 1.5 : 0.5); d.hs = e.hs!; }
     if (e.look) { const own = Object.fromEntries(Object.entries(e.look).map(([k, v]) => [k, typeof v === 'string' && v[0] === '#' ? hex(v) : v])); d.look = { type: 'plain', wall: 0xe9e2d3, stone: 0xb3a898, ...d.look, ...own } as Look; }
     if (e.check) d.check = e.check; d.note = { updated: e.updated, evidence: e.evidence, needs: e.needs };
   }

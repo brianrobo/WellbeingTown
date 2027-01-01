@@ -2,5 +2,6 @@
   "way/598237319": { "updated": "2026-12-31", "check": "partial", "evidence": ["현장 사진"], "needs": ["북쪽과 동쪽 벽 사진", "사용자 확인"] },
   "way/598237323": { "updated": "2026-12-31", "check": "partial", "evidence": ["현장 사진(일부)"], "needs": ["정면 전체 사진"] },
   "way/598238822": { "updated": "2026-12-31", "check": "partial", "evidence": ["현장 사진(일부)"], "needs": ["정면 전체 사진"] },
-  "way/669498387": { "updated": "2027-01-01", "evidence": ["지도 데이터"], "needs": ["정면 사진"] }
+  "way/669498387": { "updated": "2027-01-01", "evidence": ["지도 데이터"], "needs": ["정면 사진"] },
+  "relation/8383041": { "updated": "2027-01-01", "check": "partial", "levels": 12, "h": 36.6, "hs": "counted", "evidence": ["현장 사진: 본동보다 낮은 날개동에서 돌 마감 위로 10층, 돌 마감에 2층. 높이 36.6 m는 층수로 계산"], "needs": ["정면과 동쪽 벽 사진", "사용자 확인"] }
 }

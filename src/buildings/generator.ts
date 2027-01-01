@@ -8,6 +8,7 @@ import { eachEdge, FACADES, SHOP, Buf, hash, isGable, reverse, srgb, TILE, wallT
 import { buildCommon } from './common.ts';
 import { buildTerrace } from './terrace.ts';
 import { buildTower } from './tower.ts';
+import { buildHanyang, rearAtEnd } from './hanyang.ts';
 import { buildVilla } from './villa.ts';
 import { buildProps } from './props.ts';
 import { bounds, centroid, closestOnSegment, inPolygon, signedArea } from '../geo/polygon.ts';
@@ -36,7 +37,7 @@ export function buildBuildings(list: Building[], props: Prop[] = [], ground: (x:
     // Stand-ins far away carry no map id and keep the plain volume.
     if (!b.look && !b.part && b.id.includes('/') && b.kind !== 'roof' && b.kind !== 'apartment') { if (buildCommon(bufs, b, rings, src)) continue; }
     else if (b.look?.type === 'terrace') buildTerrace(bufs, b, rings, src);
-    else if (b.look?.type === 'tower' && b.h - b.minH > 7) buildTower(bufs, b, rings, src);
+    else if (b.look?.type === 'tower' && b.h - b.minH > 7) (b.look.ends === 'glazed' ? buildHanyang : buildTower)(bufs, b, rings, src);
     else if (b.kind !== 'roof') for (const r of rings) eachEdge(r, (ax, az, bx, bz, L) => {
       // Gable ends of slab blocks are blank walls in Korean apartment blocks.
       const blank = L < 2.2 || (b.kind === 'apartment' && isGable(r, ax, az, bx, bz, L));
@@ -118,7 +119,7 @@ export function buildLabels(list: Building[], props: Prop[] = [], ground: (x: nu
     const ring = signedArea(b.rings[0]) > 0 ? b.rings[0] : reverse(b.rings[0]);
     const edges: number[][] = [];
     eachEdge(ring, (ax, az, bx, bz, L) => edges.push([ax, az, bx, bz, L]));
-    const gables = edges.filter(([ax, az, bx, bz, L]) => L > 5 && isGable(ring, ax, az, bx, bz, L));
+    const gables = edges.filter(([ax, az, bx, bz, L]) => L > (b.look?.down ? 6 : 5) && isGable(ring, ax, az, bx, bz, L));
     if (shop) {
       const s = b.street!, [, x, z] = shop; let e = edges[0], best = Infinity;
       for (const q of edges) { const c = closestOnSegment(x, z, q[0], q[1], q[2], q[3]); if (((q[3] - q[1]) * s.nx - (q[2] - q[0]) * s.nz) / q[4] > 0.7 && c.d < best) { best = c.d; e = q; } }
@@ -126,7 +127,7 @@ export function buildLabels(list: Building[], props: Prop[] = [], ground: (x: nu
       p.push(cx - dx * w / 2, t - h, cz - dz * w / 2, cx - dx * w / 2, t, cz - dz * w / 2, cx + dx * w / 2, t, cz + dz * w / 2, cx + dx * w / 2, t - h, cz + dz * w / 2); u.push(cw / W, v1, cw / W, v0, 0, v0, 0, v1);
       for (let q = 0; q < 4; q++) n.push(dz, 0, -dx); idx.push(k, k + 1, k + 2, k, k + 2, k + 3); return;
     }
-    const pick = (number && gables.length ? gables : edges).sort((a, c) => c[4] - a[4]).slice(0, number ? 3 : 2);
+    const pick = (number && (gables.length || b.look?.down) ? gables : edges).sort((a, c) => c[4] - a[4]).slice(0, number ? 3 : 2);
     for (const [ax, az, bx, bz, L] of pick) {
       // An outline drawn through its parts: write on the part behind this wall, at that part's own height.
       const behind = b.hidden ? list.filter(p => p.part && inPolygon((ax + bx) / 2 - (bz - az) / L, (az + bz) / 2 + (bx - ax) / L, p.rings)) : [], roofY = behind.length ? Math.max(...behind.map(p => p.gMean + p.h)) : b.gMean + b.h; if (b.hidden && !behind.length) continue;
@@ -134,8 +135,8 @@ export function buildLabels(list: Building[], props: Prop[] = [], ground: (x: nu
       const cx = (ax + bx) / 2 + nx * 0.12, cz = (az + bz) / 2 + nz * 0.12, dx = ((bx - ax) / L) * w / 2, dz = ((bz - az) / L) * w / 2;
       const t = roofY - (b.look?.drop ?? (b.h > 8 ? 1.7 : 0.4)), k = p.length / 3, u1 = cw / W, v0 = y / cv.height, v1 = (y + CH) / cv.height;
       if (b.look?.down && number) {
-        // Turned a quarter: the text reads downwards on the grey fin beside the corner.
-        const ux = (bx - ax) / L, uz = (bz - az) / L, len = 5.6, wide = (len * CH) / cw / 2, mx = bx - ux * 1.92 + nx * 0.12, mz = bz - uz * 1.92 + nz * 0.12;
+        // Turned a quarter: the text reads downwards on the pale panel beside the navy fin at the rear corner.
+        const ux = (bx - ax) / L, uz = (bz - az) / L, len = 2.8, wide = (len * CH) / cw / 2, s = rearAtEnd(ax, az, bx, bz) ? L - 1.72 : 1.72, mx = ax + ux * s + nx * 0.12, mz = az + uz * s + nz * 0.12;
         p.push(mx - ux * wide, t - len, mz - uz * wide, mx - ux * wide, t, mz - uz * wide, mx + ux * wide, t, mz + uz * wide, mx + ux * wide, t - len, mz + uz * wide); u.push(u1, v0, 0, v0, 0, v1, u1, v1);
         for (let q = 0; q < 4; q++) n.push(nx, 0, nz); idx.push(k, k + 1, k + 2, k, k + 2, k + 3); continue;
       }
